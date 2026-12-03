@@ -1,0 +1,497 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts';
+import {
+  Search, X, BarChart3, CalendarCheck, Trophy, Star, Wallet, AlertTriangle, User as UserIcon, FileText, Phone, MapPin, CheckCircle2, XCircle, Shield,
+} from 'lucide-react';
+import { Student, Group, Plan, Transaction, Activity, Occurrence, User, UserRole, PaymentStatus, TransactionType } from '../types';
+
+interface Props {
+  students: Student[];
+  groups: Group[];
+  plans: Plan[];
+  transactions: Transaction[];
+  activities: Activity[];
+  occurrences: Occurrence[];
+  currentUser: User | null;
+}
+
+type Period = 'all' | 'year' | 'lastYear' | '12m' | '3m';
+const PERIODS: { id: Period; label: string }[] = [
+  { id: 'year', label: 'Este ano' },
+  { id: 'lastYear', label: 'Ano passado' },
+  { id: '3m', label: 'Últimos 3 meses' },
+  { id: '12m', label: 'Últimos 12 meses' },
+  { id: 'all', label: 'Todo o período' },
+];
+
+const CRITERIA = [
+  { key: 'habilidade', label: 'Habilidade', short: 'Hab.' },
+  { key: 'tomadaDecisao', label: 'Tomada de decisão', short: 'Decisão' },
+  { key: 'coordenacaoMovimentacao', label: 'Coordenação', short: 'Coord.' },
+  { key: 'comportamento', label: 'Comportamento', short: 'Comport.' },
+  { key: 'disciplina', label: 'Disciplina', short: 'Discipl.' },
+  { key: 'comprometimento', label: 'Comprometimento', short: 'Compr.' },
+] as const;
+
+const MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+
+const todayStr = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+const ymd = (d: Date) => d.toLocaleDateString('en-CA');
+const formatDate = (s?: string) => {
+  if (!s) return '';
+  const [y, m, d] = s.slice(0, 10).split('-');
+  return d ? `${d}/${m}/${y}` : s;
+};
+const money = (n: number) => n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const pct = (a: number, b: number) => (b > 0 ? Math.round((a / b) * 100) : null);
+const ageOf = (birth?: string) => {
+  if (!birth) return null;
+  const b = new Date(`${birth.slice(0, 10)}T12:00:00`);
+  if (isNaN(b.getTime())) return null;
+  const n = new Date();
+  let age = n.getFullYear() - b.getFullYear();
+  if (n.getMonth() < b.getMonth() || (n.getMonth() === b.getMonth() && n.getDate() < b.getDate())) age--;
+  return age;
+};
+const timeSince = (start?: string) => {
+  if (!start) return '';
+  const s = new Date(`${start.slice(0, 10)}T12:00:00`);
+  if (isNaN(s.getTime())) return '';
+  const n = new Date();
+  let months = (n.getFullYear() - s.getFullYear()) * 12 + (n.getMonth() - s.getMonth());
+  if (n.getDate() < s.getDate()) months--;
+  if (months < 1) return 'menos de 1 mês';
+  const y = Math.floor(months / 12), m = months % 12;
+  return [y ? `${y} ano${y > 1 ? 's' : ''}` : '', m ? `${m} ${m > 1 ? 'meses' : 'mês'}` : ''].filter(Boolean).join(' e ');
+};
+const normalize = (s: string) => (s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+
+const periodRange = (p: Period): { from: string; to: string } => {
+  const today = todayStr();
+  const now = new Date();
+  if (p === 'year') return { from: `${now.getFullYear()}-01-01`, to: today };
+  if (p === 'lastYear') return { from: `${now.getFullYear() - 1}-01-01`, to: `${now.getFullYear() - 1}-12-31` };
+  if (p === '3m') { const d = new Date(now); d.setMonth(d.getMonth() - 3); return { from: ymd(d), to: today }; }
+  if (p === '12m') { const d = new Date(now); d.setFullYear(d.getFullYear() - 1); return { from: ymd(d), to: today }; }
+  return { from: '0000-01-01', to: today };
+};
+
+const docDelivered = (v: any) => (typeof v === 'object' && v !== null ? !!v.delivered : !!v);
+
+// ---------- Pequenos componentes visuais ----------
+
+const Card: React.FC<{ title: string; icon: React.ElementType; children: React.ReactNode; right?: React.ReactNode }> = ({ title, icon: Icon, children, right }) => (
+  <section className="bg-white rounded-2xl border border-gray-100 shadow-sm p-4 md:p-5">
+    <div className="flex items-center justify-between gap-2 mb-4">
+      <h3 className="font-bold text-gray-900 flex items-center gap-2"><Icon className="w-5 h-5 text-primary-600" /> {title}</h3>
+      {right}
+    </div>
+    {children}
+  </section>
+);
+
+const Kpi: React.FC<{ label: string; value: React.ReactNode; sub?: React.ReactNode; tone?: 'default' | 'good' | 'warn' | 'bad' }> = ({ label, value, sub, tone = 'default' }) => {
+  const color = tone === 'good' ? 'text-green-600' : tone === 'warn' ? 'text-amber-600' : tone === 'bad' ? 'text-red-600' : 'text-gray-900';
+  return (
+    <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-4">
+      <p className="text-[11px] font-bold text-gray-500 uppercase tracking-wide">{label}</p>
+      <p className={`text-2xl font-black mt-1 ${color}`}>{value}</p>
+      {sub && <p className="text-xs text-gray-400 mt-0.5">{sub}</p>}
+    </div>
+  );
+};
+
+const Info: React.FC<{ label: string; value?: React.ReactNode }> = ({ label, value }) => (
+  <div className="min-w-0">
+    <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wide">{label}</p>
+    <p className="text-sm text-gray-800 break-words">{value || <span className="text-gray-300">—</span>}</p>
+  </div>
+);
+
+const Bar5: React.FC<{ value: number }> = ({ value }) => (
+  <div className="flex items-center gap-2">
+    <div className="flex-1 h-2.5 bg-gray-100 rounded-full overflow-hidden"><div className="h-full bg-primary-500 rounded-full" style={{ width: `${(value / 5) * 100}%` }} /></div>
+    <span className="text-sm font-bold text-gray-700 w-8 text-right">{value.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}</span>
+  </div>
+);
+
+const Empty: React.FC<{ text: string }> = ({ text }) => <p className="text-sm text-gray-400 py-4 text-center">{text}</p>;
+
+// ---------- Página ----------
+
+export const StatisticsPage: React.FC<Props> = ({ students, groups, plans, transactions, activities, occurrences, currentUser }) => {
+  const isAdmin = currentUser?.role === UserRole.ADMIN;
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const [open, setOpen] = useState(false);
+  const [showInactive, setShowInactive] = useState(false);
+  const [period, setPeriod] = useState<Period>('year');
+  const boxRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const close = (e: MouseEvent) => { if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, []);
+
+  const options = useMemo(() => {
+    const q = normalize(query.trim());
+    return students
+      .filter(s => (showInactive || s.active) && (!q || normalize(s.name).includes(q)))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [students, query, showInactive]);
+
+  const student = students.find(s => s.id === selectedId) || null;
+
+  const pick = (s: Student) => { setSelectedId(s.id); setQuery(''); setOpen(false); };
+
+  const stats = useMemo(() => {
+    if (!student) return null;
+    const range = periodRange(period);
+    // Só conta atividades enquanto o aluno estava no clube.
+    const from = [range.from, (student.enrollmentDate || '').slice(0, 10)].filter(Boolean).sort().pop()!;
+    const inactiveEnd = !student.active && student.inactivationDate ? student.inactivationDate.slice(0, 10) : '';
+    const to = inactiveEnd && inactiveEnd < range.to ? inactiveEnd : range.to;
+    const inPeriod = (d: string) => !!d && d.slice(0, 10) >= from && d.slice(0, 10) <= to;
+
+    const isCalled = (a: Activity) =>
+      (a.groupId && (student.groupIds || []).includes(a.groupId)) || (a.participants || []).includes(student.id) || (a.attendance || []).includes(student.id);
+    const mine = activities.filter(a => a.type !== 'MONTHLY_EVALUATION' && inPeriod(a.date) && isCalled(a));
+    const present = (a: Activity) => (a.attendance || []).includes(student.id);
+
+    const trainings = mine.filter(a => a.type !== 'GAME');
+    const games = mine.filter(a => a.type === 'GAME').sort((a, b) => b.date.localeCompare(a.date));
+    const trainingsPresent = trainings.filter(present).length;
+    const gamesPlayed = games.filter(present);
+    const goals = games.reduce((n, g) => n + (g.scorers || []).filter(id => id === student.id).length, 0);
+
+    let wins = 0, draws = 0, losses = 0, starter = 0, reserve = 0;
+    for (const g of gamesPlayed) {
+      if (typeof g.homeScore === 'number' && typeof g.awayScore === 'number') {
+        if (g.homeScore > g.awayScore) wins++; else if (g.homeScore === g.awayScore) draws++; else losses++;
+      }
+      if (g.lineup?.starting?.some(p => p.studentId === student.id)) starter++;
+      else if (g.lineup?.reserves?.some(r => r.studentId === student.id)) reserve++;
+    }
+
+    // Presença por mês (até 12 meses mais recentes do período).
+    const byMonth = new Map<string, { treinos: number; treinosPresente: number; jogos: number; jogosPresente: number }>();
+    for (const a of mine) {
+      const k = a.date.slice(0, 7);
+      const m = byMonth.get(k) || { treinos: 0, treinosPresente: 0, jogos: 0, jogosPresente: 0 };
+      if (a.type === 'GAME') { m.jogos++; if (present(a)) m.jogosPresente++; } else { m.treinos++; if (present(a)) m.treinosPresente++; }
+      byMonth.set(k, m);
+    }
+    const monthly = [...byMonth.entries()].sort(([a], [b]) => a.localeCompare(b)).slice(-12).map(([k, m]) => ({
+      name: `${MONTHS[Number(k.slice(5, 7)) - 1]}/${k.slice(2, 4)}`,
+      Presenças: m.treinosPresente + m.jogosPresente,
+      Faltas: (m.treinos - m.treinosPresente) + (m.jogos - m.jogosPresente),
+    }));
+
+    // Confirmações de presença (RSVP) dos jogos.
+    const rsvps = activities.flatMap(a => (inPeriod(a.date) ? (a.rsvps || []).filter(r => r.studentId === student.id) : []));
+    const rsvpConfirmed = rsvps.filter(r => r.status === 'CONFIRMED').length;
+
+    // Avaliações mensais.
+    const evaluations = activities
+      .filter(a => a.type === 'MONTHLY_EVALUATION' && inPeriod(a.date))
+      .map(a => ({ date: a.date, title: a.title, ev: (a.evaluations || []).find(e => e.studentId === student.id) }))
+      .filter((x): x is { date: string; title: string; ev: NonNullable<typeof x.ev> } => !!x.ev)
+      .sort((a, b) => b.date.localeCompare(a.date));
+    const avg = evaluations.length
+      ? Object.fromEntries(CRITERIA.map(c => [c.key, evaluations.reduce((n, e) => n + ((e.ev as any)[c.key] || 0), 0) / evaluations.length])) as Record<string, number>
+      : null;
+    const overall = avg ? CRITERIA.reduce((n, c) => n + avg[c.key], 0) / CRITERIA.length : null;
+
+    // Financeiro (mensalidades e cobranças do aluno).
+    const today = todayStr();
+    // Inclui as cobranças futuras (a vencer), menos no filtro "Ano passado".
+    const chargeEnd = period === 'lastYear' ? range.to : '9999-12-31';
+    const charges = transactions
+      .filter(t => t.studentId === student.id && t.type === TransactionType.INCOME && t.status !== PaymentStatus.CANCELLED
+        && !!t.date && t.date.slice(0, 10) >= from && t.date.slice(0, 10) <= chargeEnd)
+      .sort((a, b) => b.date.localeCompare(a.date));
+    const paid = charges.filter(t => t.status === PaymentStatus.PAID);
+    const unpaid = charges.filter(t => t.status !== PaymentStatus.PAID);
+    const late = unpaid.filter(t => t.status === PaymentStatus.LATE || t.date.slice(0, 10) < today);
+    const sum = (l: Transaction[]) => l.reduce((n, t) => n + (Number(t.amount) || 0), 0);
+
+    const studentOccurrences = occurrences.filter(o => o.studentId === student.id && inPeriod(o.date)).sort((a, b) => b.date.localeCompare(a.date));
+
+    return {
+      from, to,
+      trainings: trainings.length, trainingsPresent,
+      games: games.length, gamesPlayed: gamesPlayed.length, gamesList: games, goals,
+      wins, draws, losses, starter, reserve,
+      monthly, rsvps: rsvps.length, rsvpConfirmed,
+      evaluations, avg, overall,
+      charges, paid: sum(paid), paidCount: paid.length, openTotal: sum(unpaid), openCount: unpaid.length, lateTotal: sum(late), lateCount: late.length,
+      occurrences: studentOccurrences,
+    };
+  }, [student, period, activities, transactions, occurrences]);
+
+  const plan = student ? plans.find(p => p.id === student.planId) : null;
+  const studentGroups = student ? groups.filter(g => (student.groupIds || []).includes(g.id)).map(g => g.name) : [];
+  const age = student ? ageOf(student.birthDate) : null;
+  const medicalExpired = !!student?.medicalCertificateExpiry && student.medicalCertificateExpiry.slice(0, 10) < todayStr();
+  const freqTrain = stats ? pct(stats.trainingsPresent, stats.trainings) : null;
+  const freqGames = stats ? pct(stats.gamesPlayed, stats.games) : null;
+  const toneOf = (p: number | null) => (p == null ? 'default' : p >= 75 ? 'good' : p >= 50 ? 'warn' : 'bad');
+
+  return (
+    <div className="space-y-5">
+      {/* Seleção do aluno e período */}
+      <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-4 flex flex-col lg:flex-row lg:items-end gap-3">
+        <div className="flex-1 relative" ref={boxRef}>
+          <div className="flex items-center justify-between gap-2 mb-1">
+            <label className="block text-xs font-bold text-gray-500 uppercase">Aluno</label>
+            <label className="flex items-center gap-1.5 text-xs text-gray-500 cursor-pointer select-none">
+              <input type="checkbox" checked={showInactive} onChange={e => setShowInactive(e.target.checked)} /> Incluir inativos
+            </label>
+          </div>
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+            <input
+              className="w-full border rounded-xl pl-9 pr-9 py-2.5 text-sm focus:ring-2 focus:ring-primary-500 outline-none"
+              placeholder={student ? student.name : 'Digite o nome do aluno...'}
+              value={query}
+              onChange={e => { setQuery(e.target.value); setOpen(true); }}
+              onFocus={() => setOpen(true)}
+              aria-label="Buscar aluno"
+            />
+            {(query || student) && (
+              <button onClick={() => { setQuery(''); setSelectedId(null); }} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600" aria-label="Limpar"><X className="w-4 h-4" /></button>
+            )}
+          </div>
+          {open && (
+            <div className="absolute z-20 mt-1 w-full bg-white border rounded-xl shadow-lg max-h-72 overflow-y-auto">
+              {options.length === 0 ? <p className="p-3 text-sm text-gray-400">Nenhum aluno encontrado.</p> : options.map(s => (
+                <button key={s.id} onClick={() => pick(s)} className={`w-full flex items-center gap-3 px-3 py-2 text-left hover:bg-primary-50 ${s.id === selectedId ? 'bg-primary-50' : ''}`}>
+                  <img src={s.photoUrl || `https://ui-avatars.com/api/?name=${encodeURIComponent(s.name)}&background=random`} alt="" className="w-8 h-8 rounded-full object-cover bg-gray-100" />
+                  <span className="text-sm text-gray-800 flex-1">{s.name}</span>
+                  {!s.active && <span className="text-[10px] font-bold text-gray-500 bg-gray-100 rounded px-1.5 py-0.5">INATIVO</span>}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <div>
+          <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Período</label>
+          <div className="flex flex-wrap gap-1.5">
+            {PERIODS.map(p => (
+              <button key={p.id} onClick={() => setPeriod(p.id)} className={`px-3 py-2 rounded-full border text-xs font-bold ${period === p.id ? 'bg-gray-900 border-gray-900 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`}>{p.label}</button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {!student || !stats ? (
+        <div className="py-16 text-center bg-white rounded-2xl border border-dashed text-gray-400">
+          <BarChart3 className="w-10 h-10 mx-auto mb-2 text-gray-300" />
+          Selecione um aluno para ver todas as estatísticas.
+        </div>
+      ) : (
+        <>
+          {/* Cabeçalho do aluno */}
+          <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-4 md:p-5 flex flex-col sm:flex-row gap-4 sm:items-center">
+            <img src={student.photoUrl || `https://ui-avatars.com/api/?name=${encodeURIComponent(student.name)}&background=random`} alt="" className="w-20 h-20 rounded-full object-cover border-4 border-primary-100 bg-gray-100 shrink-0" />
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-xl font-black text-gray-900">{student.name}</h2>
+                <span className={`text-[11px] font-bold rounded-full px-2 py-0.5 ${student.active ? 'bg-green-100 text-green-700' : 'bg-gray-200 text-gray-600'}`}>{student.active ? 'ATIVO' : 'INATIVO'}</span>
+                {student.competitive && <span className="text-[11px] font-bold rounded-full px-2 py-0.5 bg-amber-100 text-amber-700 flex items-center gap-1"><Trophy className="w-3 h-3" /> COMPETITIVO</span>}
+              </div>
+              <p className="text-sm text-gray-500 mt-1">
+                {[age != null ? `${age} anos` : '', studentGroups.join(', '), (student.positions || []).join(', ')].filter(Boolean).join(' · ') || '—'}
+              </p>
+              <p className="text-xs text-gray-400 mt-0.5">
+                {student.enrollmentDate ? <>No clube desde {formatDate(student.enrollmentDate)} ({timeSince(student.enrollmentDate)})</> : 'Data de matrícula não informada'}
+                {plan && <> · Plano {plan.name}{isAdmin ? ` (${money(Number(plan.price) || 0)})` : ''}</>}
+              </p>
+              {!student.active && (student.inactiveReason || student.inactivationDate) && (
+                <p className="text-xs text-gray-500 mt-1">Inativo{student.inactivationDate ? ` desde ${formatDate(student.inactivationDate)}` : ''}{student.inactiveReason ? ` · Motivo: ${student.inactiveReason}` : ''}</p>
+              )}
+            </div>
+            <p className="text-xs text-gray-400 sm:text-right shrink-0">Período analisado<br /><strong className="text-gray-600">{stats.from === '0000-01-01' ? 'início' : formatDate(stats.from)} a {formatDate(stats.to)}</strong></p>
+          </div>
+
+          {/* Números principais */}
+          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+            <Kpi label="Presença nos treinos" value={freqTrain == null ? '—' : `${freqTrain}%`} sub={`${stats.trainingsPresent} de ${stats.trainings} treinos`} tone={toneOf(freqTrain)} />
+            <Kpi label="Jogos disputados" value={stats.gamesPlayed} sub={`de ${stats.games} convocações${freqGames != null ? ` (${freqGames}%)` : ''}`} />
+            <Kpi label="Gols" value={stats.goals} sub={stats.gamesPlayed ? `${(stats.goals / stats.gamesPlayed).toLocaleString('pt-BR', { maximumFractionDigits: 2 })} por jogo` : 'sem jogos'} />
+            <Kpi label="Vitórias / Empates / Derrotas" value={`${stats.wins} / ${stats.draws} / ${stats.losses}`} sub="nos jogos em que esteve" />
+            <Kpi label="Nota média" value={stats.overall == null ? '—' : stats.overall.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} sub={stats.evaluations.length ? `de 5 · ${stats.evaluations.length} avaliação(ões)` : 'sem avaliações'} />
+            {isAdmin
+              ? <Kpi label="Em aberto" value={money(stats.openTotal)} sub={stats.lateCount ? `${stats.lateCount} vencida(s): ${money(stats.lateTotal)}` : `${stats.openCount} cobrança(s)`} tone={stats.lateCount ? 'bad' : stats.openCount ? 'warn' : 'good'} />
+              : <Kpi label="Ocorrências" value={stats.occurrences.length} sub="no período" tone={stats.occurrences.length ? 'warn' : 'good'} />}
+          </div>
+
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+            {/* Frequência */}
+            <Card title="Frequência por mês" icon={CalendarCheck} right={<span className="text-xs text-gray-400">treinos e jogos</span>}>
+              {stats.monthly.length === 0 ? <Empty text="Nenhum treino ou jogo no período." /> : (
+                <>
+                  <div className="h-64">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={stats.monthly}>
+                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f3f4f6" />
+                        <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: '#6b7280', fontSize: 12 }} />
+                        <YAxis axisLine={false} tickLine={false} tick={{ fill: '#9ca3af', fontSize: 12 }} allowDecimals={false} />
+                        <Tooltip cursor={{ fill: '#f9fafb' }} contentStyle={{ borderRadius: 8, border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }} />
+                        <Legend wrapperStyle={{ fontSize: 12 }} />
+                        <Bar dataKey="Presenças" stackId="a" fill="#16a34a" />
+                        <Bar dataKey="Faltas" stackId="a" fill="#f87171" radius={[4, 4, 0, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                  <div className="grid grid-cols-3 gap-3 mt-3 text-center">
+                    <div className="bg-gray-50 rounded-xl p-2"><p className="text-lg font-black text-gray-900">{stats.trainings - stats.trainingsPresent}</p><p className="text-[11px] text-gray-500">faltas em treinos</p></div>
+                    <div className="bg-gray-50 rounded-xl p-2"><p className="text-lg font-black text-gray-900">{stats.games - stats.gamesPlayed}</p><p className="text-[11px] text-gray-500">faltas em jogos</p></div>
+                    <div className="bg-gray-50 rounded-xl p-2"><p className="text-lg font-black text-gray-900">{stats.rsvpConfirmed}/{stats.rsvps}</p><p className="text-[11px] text-gray-500">confirmações de presença</p></div>
+                  </div>
+                </>
+              )}
+            </Card>
+
+            {/* Avaliações */}
+            <Card title="Avaliações" icon={Star} right={stats.overall != null ? <span className="text-xs font-bold text-primary-600">média {stats.overall.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} de 5</span> : undefined}>
+              {!stats.avg ? <Empty text="Nenhuma avaliação mensal no período." /> : (
+                <>
+                  <div className="space-y-2.5">
+                    {CRITERIA.map(c => (
+                      <div key={c.key}>
+                        <p className="text-xs font-bold text-gray-500 mb-0.5">{c.label}</p>
+                        <Bar5 value={stats.avg![c.key]} />
+                      </div>
+                    ))}
+                  </div>
+                  <div className="mt-4 overflow-x-auto">
+                    <table className="w-full text-xs min-w-[420px]">
+                      <thead><tr className="text-left text-gray-400 uppercase"><th className="py-1.5 pr-2">Mês</th>{CRITERIA.map(c => <th key={c.key} className="py-1.5 px-1 text-center" title={c.label}>{c.short}</th>)}</tr></thead>
+                      <tbody className="divide-y">
+                        {stats.evaluations.map(e => (
+                          <tr key={e.date + e.title}>
+                            <td className="py-1.5 pr-2 text-gray-600 whitespace-nowrap">{e.title.replace('Avaliação Mensal - ', '') || formatDate(e.date)}</td>
+                            {CRITERIA.map(c => <td key={c.key} className="py-1.5 px-1 text-center font-bold text-gray-800">{(e.ev as any)[c.key] ?? '—'}</td>)}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+            </Card>
+          </div>
+
+          {/* Jogos */}
+          <Card title="Jogos" icon={Trophy} right={<span className="text-xs text-gray-400">titular {stats.starter} · reserva {stats.reserve}</span>}>
+            {stats.gamesList.length === 0 ? <Empty text="Nenhum jogo no período." /> : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm min-w-[640px]">
+                  <thead><tr className="text-left text-[11px] text-gray-400 uppercase"><th className="py-2 pr-2">Data</th><th className="py-2 pr-2">Jogo</th><th className="py-2 pr-2 text-center">Placar</th><th className="py-2 pr-2">Presença</th><th className="py-2 pr-2">Escalação</th><th className="py-2 text-center">Gols</th></tr></thead>
+                  <tbody className="divide-y">
+                    {stats.gamesList.map(g => {
+                      const here = (g.attendance || []).includes(student.id);
+                      const myGoals = (g.scorers || []).filter(id => id === student.id).length;
+                      const hasScore = typeof g.homeScore === 'number' && typeof g.awayScore === 'number';
+                      const res = hasScore ? (g.homeScore! > g.awayScore! ? 'V' : g.homeScore === g.awayScore ? 'E' : 'D') : '';
+                      const role = g.lineup?.starting?.some(p => p.studentId === student.id) ? 'Titular' : g.lineup?.reserves?.some(r => r.studentId === student.id) ? 'Reserva' : '';
+                      return (
+                        <tr key={g.id}>
+                          <td className="py-2 pr-2 text-gray-500 whitespace-nowrap">{formatDate(g.date)}</td>
+                          <td className="py-2 pr-2 text-gray-800">{g.title}{g.opponent ? <span className="text-gray-400"> · x {g.opponent}</span> : ''}</td>
+                          <td className="py-2 pr-2 text-center whitespace-nowrap">{hasScore ? <><span className="font-bold">{g.homeScore} x {g.awayScore}</span> <span className={`ml-1 text-[10px] font-black rounded px-1 ${res === 'V' ? 'bg-green-100 text-green-700' : res === 'E' ? 'bg-gray-100 text-gray-600' : 'bg-red-100 text-red-700'}`}>{res}</span></> : <span className="text-gray-300">—</span>}</td>
+                          <td className="py-2 pr-2">{here ? <span className="text-green-600 flex items-center gap-1"><CheckCircle2 className="w-4 h-4" /> Presente</span> : <span className="text-red-500 flex items-center gap-1"><XCircle className="w-4 h-4" /> Faltou</span>}</td>
+                          <td className="py-2 pr-2 text-gray-600">{role || <span className="text-gray-300">—</span>}</td>
+                          <td className="py-2 text-center font-bold">{myGoals ? `⚽ ${myGoals}` : <span className="text-gray-300 font-normal">—</span>}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
+
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+            {/* Financeiro (só administradores) */}
+            {isAdmin && (
+              <Card title="Financeiro" icon={Wallet}>
+                <div className="grid grid-cols-3 gap-3 text-center mb-4">
+                  <div className="bg-green-50 rounded-xl p-2"><p className="text-base font-black text-green-700">{money(stats.paid)}</p><p className="text-[11px] text-gray-500">pago ({stats.paidCount})</p></div>
+                  <div className="bg-amber-50 rounded-xl p-2"><p className="text-base font-black text-amber-700">{money(stats.openTotal - stats.lateTotal)}</p><p className="text-[11px] text-gray-500">a vencer ({stats.openCount - stats.lateCount})</p></div>
+                  <div className="bg-red-50 rounded-xl p-2"><p className="text-base font-black text-red-700">{money(stats.lateTotal)}</p><p className="text-[11px] text-gray-500">vencido ({stats.lateCount})</p></div>
+                </div>
+                {stats.charges.length === 0 ? <Empty text="Nenhuma cobrança no período." /> : (
+                  <div className="max-h-72 overflow-y-auto divide-y">
+                    {stats.charges.map(t => {
+                      const isLate = t.status !== PaymentStatus.PAID && (t.status === PaymentStatus.LATE || t.date.slice(0, 10) < todayStr());
+                      return (
+                        <div key={t.id} className="py-2 flex items-center justify-between gap-2 text-sm">
+                          <div className="min-w-0"><p className="text-gray-800 truncate">{t.description}</p><p className="text-xs text-gray-400">venc. {formatDate(t.date)}{t.paymentDate ? ` · pago em ${formatDate(t.paymentDate)}` : ''}</p></div>
+                          <div className="text-right shrink-0"><p className="font-bold">{money(Number(t.amount) || 0)}</p>
+                            <span className={`text-[10px] font-bold rounded px-1.5 py-0.5 ${t.status === PaymentStatus.PAID ? 'bg-green-100 text-green-700' : isLate ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-700'}`}>{t.status === PaymentStatus.PAID ? 'PAGO' : isLate ? 'VENCIDO' : 'A VENCER'}</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </Card>
+            )}
+
+            {/* Ocorrências */}
+            <Card title="Ocorrências" icon={AlertTriangle} right={<span className="text-xs text-gray-400">{stats.occurrences.length} no período</span>}>
+              {stats.occurrences.length === 0 ? <Empty text="Nenhuma ocorrência no período." /> : (
+                <div className="max-h-72 overflow-y-auto divide-y">
+                  {stats.occurrences.map(o => (
+                    <div key={o.id} className="py-2 text-sm"><p className="text-xs font-bold text-gray-400">{formatDate(o.date)}</p><p className="text-gray-800 whitespace-pre-wrap">{o.description}</p></div>
+                  ))}
+                </div>
+              )}
+            </Card>
+          </div>
+
+          {/* Dados cadastrais */}
+          <Card title="Dados cadastrais" icon={UserIcon}>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+              <Info label="Nascimento" value={student.birthDate ? `${formatDate(student.birthDate)}${age != null ? ` (${age} anos)` : ''}` : ''} />
+              <Info label="CPF" value={student.cpf} />
+              <Info label="RG" value={student.rg} />
+              <Info label="Telefone do aluno" value={student.phone} />
+              <Info label="Grupos" value={studentGroups.join(', ')} />
+              <Info label="Posições" value={(student.positions || []).join(', ')} />
+              <Info label="Plano" value={plan ? `${plan.name}${isAdmin ? ` · ${money(Number(plan.price) || 0)}` : ''}` : ''} />
+              <Info label="Atestado médico" value={student.medicalCertificateExpiry ? <span className={medicalExpired ? 'text-red-600 font-bold' : ''}>{medicalExpired ? 'Vencido em ' : 'Válido até '}{formatDate(student.medicalCertificateExpiry)}</span> : ''} />
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-5 pt-4 border-t">
+              <div>
+                <p className="text-xs font-bold text-gray-700 mb-2 flex items-center gap-1.5"><Shield className="w-4 h-4 text-gray-400" /> Responsável</p>
+                <div className="grid grid-cols-2 gap-3">
+                  <Info label="Nome" value={student.guardian?.name} />
+                  <Info label="Telefone" value={student.guardian?.phone ? <span className="flex items-center gap-1"><Phone className="w-3.5 h-3.5 text-gray-400" /> {student.guardian.phone}</span> : ''} />
+                  <Info label="E-mail" value={student.guardian?.email} />
+                  <Info label="CPF" value={student.guardian?.cpf} />
+                </div>
+              </div>
+              <div>
+                <p className="text-xs font-bold text-gray-700 mb-2 flex items-center gap-1.5"><MapPin className="w-4 h-4 text-gray-400" /> Endereço</p>
+                <p className="text-sm text-gray-800">
+                  {student.address?.street ? <>{student.address.street}{student.address.number ? `, ${student.address.number}` : ''}{student.address.complement ? ` – ${student.address.complement}` : ''}<br />{[student.address.district, student.address.city && `${student.address.city}${student.address.state ? `/${student.address.state}` : ''}`, student.address.cep && `CEP ${student.address.cep}`].filter(Boolean).join(' · ')}</> : <span className="text-gray-300">—</span>}
+                </p>
+                <p className="text-xs font-bold text-gray-700 mt-4 mb-2 flex items-center gap-1.5"><FileText className="w-4 h-4 text-gray-400" /> Documentos</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {[['rg', 'RG'], ['cpf', 'CPF'], ['medical', 'Atestado'], ['address', 'Comp. endereço'], ['school', 'Declaração escolar']].map(([k, label]) => {
+                    const ok = docDelivered((student.documents as any)?.[k]);
+                    return <span key={k} className={`text-[11px] font-bold rounded-full px-2 py-0.5 flex items-center gap-1 ${ok ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}>{ok ? <CheckCircle2 className="w-3 h-3" /> : <XCircle className="w-3 h-3" />} {label}</span>;
+                  })}
+                </div>
+              </div>
+            </div>
+          </Card>
+        </>
+      )}
+    </div>
+  );
+};
