@@ -1,7 +1,8 @@
 
-import React from 'react';
-import { LayoutDashboard, Users, Calendar, Wallet, LogOut, Shirt, Ticket, X, Settings, Megaphone } from 'lucide-react';
+import React, { useState } from 'react';
+import { LayoutDashboard, Users, Calendar, Wallet, LogOut, Shirt, Ticket, X, Settings, Megaphone, KeyRound } from 'lucide-react';
 import { User, UserRole } from '../types';
+import { ChangePasswordModal } from './ChangePasswordModal';
 
 interface SidebarProps {
   currentUser: User;
@@ -13,7 +14,10 @@ interface SidebarProps {
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({ currentUser, currentPage, onNavigate, onLogout, isOpen, onClose }) => {
-  
+  const [changingPassword, setChangingPassword] = useState(false);
+  // Administradores e professores entram com e-mail e senha e podem trocá-la aqui.
+  const canChangePassword = currentUser.role === UserRole.ADMIN || currentUser.role === UserRole.PROFESSOR;
+
   const menuItems = [
     { id: 'dashboard', label: 'Visão Geral', icon: LayoutDashboard, roles: [UserRole.ADMIN, UserRole.PROFESSOR, UserRole.RESPONSAVEL] },
     { id: 'students', label: currentUser.role === UserRole.RESPONSAVEL ? 'Meus Filhos' : 'Alunos & Responsáveis', icon: Users, roles: [UserRole.ADMIN, UserRole.PROFESSOR, UserRole.RESPONSAVEL] },
@@ -55,7 +59,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentUser, currentPage, onNa
           </button>
         </div>
 
-        <nav className="flex-1 py-6 px-3 space-y-1 overflow-y-auto h-[calc(100vh-180px)]">
+        <nav className={`flex-1 py-6 px-3 space-y-1 overflow-y-auto ${canChangePassword ? "h-[calc(100vh-224px)]" : "h-[calc(100vh-180px)]"}`}>
           {menuItems.map((item) => {
             if (!item.roles.includes(currentUser.role)) return null;
             
@@ -90,6 +94,14 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentUser, currentPage, onNa
               </p>
             </div>
           </div>
+          {canChangePassword && (
+            <button
+                onClick={() => { setChangingPassword(true); onClose(); }}
+                className="w-full flex items-center justify-center gap-2 px-4 py-2 mb-2 bg-gray-800 hover:bg-gray-700 rounded-md text-xs transition-colors border border-gray-700"
+            >
+                <KeyRound className="w-4 h-4" /> Alterar senha
+            </button>
+          )}
           <button 
               onClick={onLogout}
               className="w-full flex items-center justify-center gap-2 px-4 py-2 bg-gray-800 hover:bg-gray-700 rounded-md text-xs transition-colors border border-gray-700"
@@ -98,6 +110,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentUser, currentPage, onNa
           </button>
         </div>
       </div>
+
+      {changingPassword && <ChangePasswordModal currentUser={currentUser} onClose={() => setChangingPassword(false)} />}
     </>
   );
 };
