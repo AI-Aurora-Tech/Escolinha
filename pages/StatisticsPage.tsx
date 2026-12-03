@@ -347,8 +347,9 @@ export const StatisticsPage: React.FC<Props> = ({ students, groups, plans, trans
             <Kpi label="Vitórias / Empates / Derrotas" value={`${stats.wins} / ${stats.draws} / ${stats.losses}`} sub="nos jogos em que esteve" />
             <Kpi label="Nota média" value={stats.overall == null ? '—' : stats.overall.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} sub={stats.evaluations.length ? `de 5 · ${stats.evaluations.length} avaliação(ões)` : 'sem avaliações'} />
             {isAdmin
-              ? <Kpi label="Em aberto" value={money(stats.openTotal)} sub={stats.lateCount ? `${stats.lateCount} vencida(s): ${money(stats.lateTotal)}` : `${stats.openCount} cobrança(s)`} tone={stats.lateCount ? 'bad' : stats.openCount ? 'warn' : 'good'}
-                  onClick={stats.openCount > 0 && onNavigate ? openCharges : undefined} action={stats.openCount > 0 && onNavigate ? 'Ir para as cobranças →' : undefined} />
+              // "Em aberto" considera só o que já venceu e não foi pago; mensalidades a vencer não contam.
+              ? <Kpi label="Em aberto" value={money(stats.lateTotal)} sub={stats.lateCount ? `${stats.lateCount} cobrança(s) vencida(s)` : 'nenhuma pendência vencida'} tone={stats.lateCount ? 'bad' : 'good'}
+                  onClick={stats.lateCount > 0 && onNavigate ? openCharges : undefined} action={stats.lateCount > 0 && onNavigate ? 'Ir para as cobranças →' : undefined} />
               : <Kpi label="Ocorrências" value={stats.occurrences.length} sub="no período" tone={stats.occurrences.length ? 'warn' : 'good'} />}
           </div>
 
@@ -453,7 +454,7 @@ export const StatisticsPage: React.FC<Props> = ({ students, groups, plans, trans
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
             {/* Financeiro (só administradores) */}
             {isAdmin && (
-              <Card title="Financeiro" icon={Wallet} right={stats.openCount > 0 && onNavigate ? (
+              <Card title="Financeiro" icon={Wallet} right={stats.lateCount > 0 && onNavigate ? (
                 <button type="button" onClick={openCharges} className="text-xs font-bold text-primary-600 hover:underline flex items-center gap-1">Ver cobranças <ExternalLink className="w-3.5 h-3.5" /></button>
               ) : undefined}>
                 <div className="grid grid-cols-3 gap-3 text-center mb-4">
@@ -466,7 +467,7 @@ export const StatisticsPage: React.FC<Props> = ({ students, groups, plans, trans
                     {stats.charges.map(t => {
                       const isLate = t.status !== PaymentStatus.PAID && (t.status === PaymentStatus.LATE || t.date.slice(0, 10) < todayStr());
                       return (
-                        <div key={t.id} onClick={t.status !== PaymentStatus.PAID && onNavigate ? openCharges : undefined} title={t.status !== PaymentStatus.PAID && onNavigate ? 'Abrir as cobranças do aluno' : undefined} className={`py-2 flex items-center justify-between gap-2 text-sm ${t.status !== PaymentStatus.PAID && onNavigate ? 'cursor-pointer hover:bg-gray-50 -mx-2 px-2 rounded-lg' : ''}`}>
+                        <div key={t.id} onClick={isLate && onNavigate ? openCharges : undefined} title={isLate && onNavigate ? 'Abrir as cobranças do aluno' : undefined} className={`py-2 flex items-center justify-between gap-2 text-sm ${isLate && onNavigate ? 'cursor-pointer hover:bg-gray-50 -mx-2 px-2 rounded-lg' : ''}`}>
                           <div className="min-w-0"><p className="text-gray-800 truncate">{t.description}</p><p className="text-xs text-gray-400">venc. {formatDate(t.date)}{t.paymentDate ? ` · pago em ${formatDate(t.paymentDate)}` : ''}</p></div>
                           <div className="text-right shrink-0"><p className="font-bold">{money(Number(t.amount) || 0)}</p>
                             <span className={`text-[10px] font-bold rounded px-1.5 py-0.5 ${t.status === PaymentStatus.PAID ? 'bg-green-100 text-green-700' : isLate ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-700'}`}>{t.status === PaymentStatus.PAID ? 'PAGO' : isLate ? 'VENCIDO' : 'A VENCER'}</span>
