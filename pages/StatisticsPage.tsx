@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts';
 import {
-  Search, X, BarChart3, CalendarCheck, Trophy, Star, Wallet, AlertTriangle, User as UserIcon, FileText, Phone, MapPin, CheckCircle2, XCircle, Shield,
+  Search, X, BarChart3, ExternalLink, CalendarCheck, Trophy, Star, Wallet, AlertTriangle, User as UserIcon, FileText, Phone, MapPin, CheckCircle2, XCircle, Shield,
 } from 'lucide-react';
 import { Student, Group, Plan, Transaction, Activity, Occurrence, User, UserRole, PaymentStatus, TransactionType } from '../types';
 
@@ -13,6 +13,7 @@ interface Props {
   activities: Activity[];
   occurrences: Occurrence[];
   currentUser: User | null;
+  onNavigate?: (page: string, data?: any) => void;
 }
 
 type Period = 'all' | 'year' | 'lastYear' | '12m' | '3m';
@@ -90,14 +91,24 @@ const Card: React.FC<{ title: string; icon: React.ElementType; children: React.R
   </section>
 );
 
-const Kpi: React.FC<{ label: string; value: React.ReactNode; sub?: React.ReactNode; tone?: 'default' | 'good' | 'warn' | 'bad' }> = ({ label, value, sub, tone = 'default' }) => {
+const Kpi: React.FC<{
+  label: string; value: React.ReactNode; sub?: React.ReactNode; tone?: 'default' | 'good' | 'warn' | 'bad';
+  onClick?: () => void; active?: boolean; action?: string;
+}> = ({ label, value, sub, tone = 'default', onClick, active, action }) => {
   const color = tone === 'good' ? 'text-green-600' : tone === 'warn' ? 'text-amber-600' : tone === 'bad' ? 'text-red-600' : 'text-gray-900';
-  return (
-    <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-4">
+  const body = (
+    <>
       <p className="text-[11px] font-bold text-gray-500 uppercase tracking-wide">{label}</p>
       <p className={`text-2xl font-black mt-1 ${color}`}>{value}</p>
       {sub && <p className="text-xs text-gray-400 mt-0.5">{sub}</p>}
-    </div>
+      {action && <p className="text-[11px] font-bold text-primary-600 mt-1">{action}</p>}
+    </>
+  );
+  if (!onClick) return <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-4">{body}</div>;
+  return (
+    <button type="button" onClick={onClick} className={`text-left rounded-2xl border shadow-sm p-4 transition-colors ${active ? 'bg-primary-50 border-primary-500 ring-1 ring-primary-500' : 'bg-white border-gray-100 hover:border-primary-300 hover:bg-primary-50/40'}`}>
+      {body}
+    </button>
   );
 };
 
@@ -119,13 +130,15 @@ const Empty: React.FC<{ text: string }> = ({ text }) => <p className="text-sm te
 
 // ---------- Página ----------
 
-export const StatisticsPage: React.FC<Props> = ({ students, groups, plans, transactions, activities, occurrences, currentUser }) => {
+export const StatisticsPage: React.FC<Props> = ({ students, groups, plans, transactions, activities, occurrences, currentUser, onNavigate }) => {
   const isAdmin = currentUser?.role === UserRole.ADMIN;
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [showInactive, setShowInactive] = useState(false);
   const [period, setPeriod] = useState<Period>('year');
+  const [onlyGoals, setOnlyGoals] = useState(false);      // jogos: só as partidas com gols do aluno
+  const gamesRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -143,7 +156,16 @@ export const StatisticsPage: React.FC<Props> = ({ students, groups, plans, trans
 
   const student = students.find(s => s.id === selectedId) || null;
 
-  const pick = (s: Student) => { setSelectedId(s.id); setQuery(''); setOpen(false); };
+  const pick = (s: Student) => { setSelectedId(s.id); setQuery(''); setOpen(false); setOnlyGoals(false); };
+
+  // Clique em "Gols": mostra só as partidas em que o aluno marcou (clicar de novo volta a mostrar todas).
+  const toggleOnlyGoals = () => {
+    const next = !onlyGoals;
+    setOnlyGoals(next);
+    if (next) setTimeout(() => gamesRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+  };
+  // Cobranças em aberto: abre a ficha do aluno na aba Financeiro (tela Alunos).
+  const openCharges = () => { if (student && onNavigate) onNavigate('students', { openStudent: { studentId: student.id, tab: 'FINANCE' } }); };
 
   const stats = useMemo(() => {
     if (!student) return null;
@@ -236,6 +258,7 @@ export const StatisticsPage: React.FC<Props> = ({ students, groups, plans, trans
   const medicalExpired = !!student?.medicalCertificateExpiry && student.medicalCertificateExpiry.slice(0, 10) < todayStr();
   const freqTrain = stats ? pct(stats.trainingsPresent, stats.trainings) : null;
   const freqGames = stats ? pct(stats.gamesPlayed, stats.games) : null;
+  const shownGames = !stats ? [] : onlyGoals && student ? stats.gamesList.filter(g => (g.scorers || []).includes(student.id)) : stats.gamesList;
   const toneOf = (p: number | null) => (p == null ? 'default' : p >= 75 ? 'good' : p >= 50 ? 'warn' : 'bad');
 
   return (
@@ -319,11 +342,13 @@ export const StatisticsPage: React.FC<Props> = ({ students, groups, plans, trans
           <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
             <Kpi label="Presença nos treinos" value={freqTrain == null ? '—' : `${freqTrain}%`} sub={`${stats.trainingsPresent} de ${stats.trainings} treinos`} tone={toneOf(freqTrain)} />
             <Kpi label="Jogos disputados" value={stats.gamesPlayed} sub={`de ${stats.games} convocações${freqGames != null ? ` (${freqGames}%)` : ''}`} />
-            <Kpi label="Gols" value={stats.goals} sub={stats.gamesPlayed ? `${(stats.goals / stats.gamesPlayed).toLocaleString('pt-BR', { maximumFractionDigits: 2 })} por jogo` : 'sem jogos'} />
+            <Kpi label="Gols" value={stats.goals} sub={stats.gamesPlayed ? `${(stats.goals / stats.gamesPlayed).toLocaleString('pt-BR', { maximumFractionDigits: 2 })} por jogo` : 'sem jogos'}
+              onClick={stats.goals > 0 ? toggleOnlyGoals : undefined} active={onlyGoals} action={stats.goals > 0 ? (onlyGoals ? 'Filtrando jogos com gols ✕' : 'Ver jogos com gols') : undefined} />
             <Kpi label="Vitórias / Empates / Derrotas" value={`${stats.wins} / ${stats.draws} / ${stats.losses}`} sub="nos jogos em que esteve" />
             <Kpi label="Nota média" value={stats.overall == null ? '—' : stats.overall.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} sub={stats.evaluations.length ? `de 5 · ${stats.evaluations.length} avaliação(ões)` : 'sem avaliações'} />
             {isAdmin
-              ? <Kpi label="Em aberto" value={money(stats.openTotal)} sub={stats.lateCount ? `${stats.lateCount} vencida(s): ${money(stats.lateTotal)}` : `${stats.openCount} cobrança(s)`} tone={stats.lateCount ? 'bad' : stats.openCount ? 'warn' : 'good'} />
+              ? <Kpi label="Em aberto" value={money(stats.openTotal)} sub={stats.lateCount ? `${stats.lateCount} vencida(s): ${money(stats.lateTotal)}` : `${stats.openCount} cobrança(s)`} tone={stats.lateCount ? 'bad' : stats.openCount ? 'warn' : 'good'}
+                  onClick={stats.openCount > 0 && onNavigate ? openCharges : undefined} action={stats.openCount > 0 && onNavigate ? 'Ir para as cobranças →' : undefined} />
               : <Kpi label="Ocorrências" value={stats.occurrences.length} sub="no período" tone={stats.occurrences.length ? 'warn' : 'good'} />}
           </div>
 
@@ -385,13 +410,23 @@ export const StatisticsPage: React.FC<Props> = ({ students, groups, plans, trans
           </div>
 
           {/* Jogos */}
-          <Card title="Jogos" icon={Trophy} right={<span className="text-xs text-gray-400">titular {stats.starter} · reserva {stats.reserve}</span>}>
-            {stats.gamesList.length === 0 ? <Empty text="Nenhum jogo no período." /> : (
+          <div ref={gamesRef} className="scroll-mt-24">
+          <Card title={onlyGoals ? 'Jogos com gols' : 'Jogos'} icon={Trophy} right={
+            <div className="flex items-center gap-2">
+              {stats.goals > 0 && (
+                <button type="button" onClick={toggleOnlyGoals} className={`px-2.5 py-1 rounded-full border text-[11px] font-bold ${onlyGoals ? 'bg-primary-600 border-primary-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`}>
+                  {onlyGoals ? 'Só com gols ✕' : '⚽ Só com gols'}
+                </button>
+              )}
+              <span className="text-xs text-gray-400 hidden sm:inline">titular {stats.starter} · reserva {stats.reserve}</span>
+            </div>
+          }>
+            {shownGames.length === 0 ? <Empty text={onlyGoals ? 'Nenhum jogo com gols no período.' : 'Nenhum jogo no período.'} /> : (
               <div className="overflow-x-auto">
                 <table className="w-full text-sm min-w-[640px]">
                   <thead><tr className="text-left text-[11px] text-gray-400 uppercase"><th className="py-2 pr-2">Data</th><th className="py-2 pr-2">Jogo</th><th className="py-2 pr-2 text-center">Placar</th><th className="py-2 pr-2">Presença</th><th className="py-2 pr-2">Escalação</th><th className="py-2 text-center">Gols</th></tr></thead>
                   <tbody className="divide-y">
-                    {stats.gamesList.map(g => {
+                    {shownGames.map(g => {
                       const here = (g.attendance || []).includes(student.id);
                       const myGoals = (g.scorers || []).filter(id => id === student.id).length;
                       const hasScore = typeof g.homeScore === 'number' && typeof g.awayScore === 'number';
@@ -413,11 +448,14 @@ export const StatisticsPage: React.FC<Props> = ({ students, groups, plans, trans
               </div>
             )}
           </Card>
+          </div>
 
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
             {/* Financeiro (só administradores) */}
             {isAdmin && (
-              <Card title="Financeiro" icon={Wallet}>
+              <Card title="Financeiro" icon={Wallet} right={stats.openCount > 0 && onNavigate ? (
+                <button type="button" onClick={openCharges} className="text-xs font-bold text-primary-600 hover:underline flex items-center gap-1">Ver cobranças <ExternalLink className="w-3.5 h-3.5" /></button>
+              ) : undefined}>
                 <div className="grid grid-cols-3 gap-3 text-center mb-4">
                   <div className="bg-green-50 rounded-xl p-2"><p className="text-base font-black text-green-700">{money(stats.paid)}</p><p className="text-[11px] text-gray-500">pago ({stats.paidCount})</p></div>
                   <div className="bg-amber-50 rounded-xl p-2"><p className="text-base font-black text-amber-700">{money(stats.openTotal - stats.lateTotal)}</p><p className="text-[11px] text-gray-500">a vencer ({stats.openCount - stats.lateCount})</p></div>
@@ -428,7 +466,7 @@ export const StatisticsPage: React.FC<Props> = ({ students, groups, plans, trans
                     {stats.charges.map(t => {
                       const isLate = t.status !== PaymentStatus.PAID && (t.status === PaymentStatus.LATE || t.date.slice(0, 10) < todayStr());
                       return (
-                        <div key={t.id} className="py-2 flex items-center justify-between gap-2 text-sm">
+                        <div key={t.id} onClick={t.status !== PaymentStatus.PAID && onNavigate ? openCharges : undefined} title={t.status !== PaymentStatus.PAID && onNavigate ? 'Abrir as cobranças do aluno' : undefined} className={`py-2 flex items-center justify-between gap-2 text-sm ${t.status !== PaymentStatus.PAID && onNavigate ? 'cursor-pointer hover:bg-gray-50 -mx-2 px-2 rounded-lg' : ''}`}>
                           <div className="min-w-0"><p className="text-gray-800 truncate">{t.description}</p><p className="text-xs text-gray-400">venc. {formatDate(t.date)}{t.paymentDate ? ` · pago em ${formatDate(t.paymentDate)}` : ''}</p></div>
                           <div className="text-right shrink-0"><p className="font-bold">{money(Number(t.amount) || 0)}</p>
                             <span className={`text-[10px] font-bold rounded px-1.5 py-0.5 ${t.status === PaymentStatus.PAID ? 'bg-green-100 text-green-700' : isLate ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-700'}`}>{t.status === PaymentStatus.PAID ? 'PAGO' : isLate ? 'VENCIDO' : 'A VENCER'}</span>
