@@ -77,6 +77,13 @@ const periodRange = (p: Period): { from: string; to: string } => {
   return { from: '0000-01-01', to: today };
 };
 
+// Categoria do atleta, como no resto do sistema: Sub-(ano atual − ano de nascimento).
+const categoryOf = (s?: Student) => {
+  const y = s?.birthDate ? parseInt(s.birthDate.slice(0, 4), 10) : NaN;
+  return Number.isFinite(y) ? `Sub-${new Date().getFullYear() - y}` : 'Sem categoria';
+};
+const categoryOrder = (c: string) => (c.startsWith('Sub-') ? parseInt(c.slice(4), 10) : 999);
+
 const docDelivered = (v: any) => (typeof v === 'object' && v !== null ? !!v.delivered : !!v);
 
 // ---------- Pequenos componentes visuais ----------
@@ -160,6 +167,7 @@ interface GeneralProps {
 const GeneralStats: React.FC<GeneralProps> = ({ students, groups, transactions, activities, occurrences, period, isAdmin, onPickStudent }) => {
   const [groupId, setGroupId] = useState<string>('');            // '' = todos os grupos
   const more = useShowAll();
+  const [scorerCat, setScorerCat] = useState('');                // '' = geral; senão a categoria (Sub-12...)
 
   const g = useMemo(() => {
     const { from, to } = periodRange(period);
@@ -168,15 +176,19 @@ const GeneralStats: React.FC<GeneralProps> = ({ students, groups, transactions, 
     const byId = new Map(students.map(s => [s.id, s]));
 
     // Aluno matriculado na data da atividade (pela matrícula e pela inativação).
+    // Só conta o período em que o aluno esteve ativo: da matrícula até a inativação.
+    // Inativo sem data de inativação: não dá para saber até quando, então não entra como esperado.
     const enrolledOn = (s: Student, d: string) =>
-      (!s.enrollmentDate || s.enrollmentDate.slice(0, 10) <= d) && (s.active || !s.inactivationDate || s.inactivationDate.slice(0, 10) >= d);
-    // Lista de quem era esperado na atividade (grupo ou convocados), como na Agenda.
+      (!s.enrollmentDate || s.enrollmentDate.slice(0, 10) <= d)
+      && (s.active || (!!s.inactivationDate && s.inactivationDate.slice(0, 10) >= d));
+    // Lista de quem era esperado na atividade (grupo ou convocados), como na Agenda;
+    // quem esteve presente sempre entra (se foi, estava ativo).
     const expectedOf = (a: Activity): string[] => {
       const d = a.date.slice(0, 10);
       const base = a.groupId
         ? students.filter(s => (s.groupIds || []).includes(a.groupId!) && enrolledOn(s, d)).map(s => s.id)
-        : (a.participants || []);
-      return [...new Set([...base, ...(a.attendance || [])])];
+        : (a.participants || []).filter(id => { const s = byId.get(id); return !!s && enrolledOn(s, d); });
+      return [...new Set([...base, ...(a.attendance || []).filter(id => byId.has(id))])];
     };
 
     const acts = activities.filter(a => a.type !== 'MONTHLY_EVALUATION' && inPeriod(a.date) && (!groupId || a.groupId === groupId
@@ -221,7 +233,8 @@ const GeneralStats: React.FC<GeneralProps> = ({ students, groups, transactions, 
       const r = bump(id); r.trainExp++; if ((t.attendance || []).includes(id)) r.trainPresent++;
     }
     const rows = [...perStudent.entries()].map(([id, r]) => ({ s: byId.get(id)!, ...r, freq: pct(r.trainPresent, r.trainExp) }));
-    const scorers = rows.filter(r => r.goals > 0).sort((a, b) => b.goals - a.goals || a.games - b.games || a.s.name.localeCompare(b.s.name));
+    // Artilheiros: só alunos ativos.
+    const scorers = rows.filter(r => r.goals > 0 && r.s.active).sort((a, b) => b.goals - a.goals || a.games - b.games || a.s.name.localeCompare(b.s.name));
     const mostPresent = rows.filter(r => r.trainExp >= 3 && r.s.active).sort((a, b) => (b.freq ?? 0) - (a.freq ?? 0) || b.trainPresent - a.trainPresent);
     const leastPresent = rows.filter(r => r.trainExp >= 3 && r.s.active && (r.freq ?? 0) < 50).sort((a, b) => (a.freq ?? 0) - (b.freq ?? 0));
 
@@ -289,6 +302,21 @@ const GeneralStats: React.FC<GeneralProps> = ({ students, groups, transactions, 
 
   const n1 = (v: number) => v.toLocaleString('pt-BR', { maximumFractionDigits: 1 });
   const games = more.take('games', g.gamesList);
+
+  // Artilharia: média geral e por categoria (gols de atletas ÷ jogos com atletas da categoria).
+  const scoring = useMemo(() => {
+    const byId = new Map(students.map(s => [s.id, s]));
+    const withScore = g.gamesList.filter(x => typeof x.homeScore === 'number' && typeof x.awayScore === 'number');
+    const summarize = (cat: string) => {
+      const rows = g.scorers.filter(r => !cat || categoryOf(r.s) === cat);
+      const goals = rows.reduce((n, r) => n + r.goals, 0);
+      const gamesCount = withScore.filter(x => (x.attendance || []).some(id => byId.get(id)?.active && (!cat || categoryOf(byId.get(id)) === cat))).length;
+      return { cat, rows, goals, games: gamesCount, scorers: rows.length, avg: gamesCount ? goals / gamesCount : null };
+    };
+    const cats = [...new Set(g.scorers.map(r => categoryOf(r.s)))].sort((a, b) => categoryOrder(a) - categoryOrder(b));
+    return { general: summarize(''), perCat: cats.map(summarize), cats };
+  }, [g.gamesList, g.scorers, students]);
+  const shownScoring = scorerCat ? (scoring.perCat.find(c => c.cat === scorerCat) || scoring.general) : scoring.general;
   const avatar = (s: Student) => s.photoUrl || `https://ui-avatars.com/api/?name=${encodeURIComponent(s.name)}&background=random`;
   const StudentCell: React.FC<{ s: Student }> = ({ s }) => (
     <button type="button" onClick={() => onPickStudent(s)} className="flex items-center gap-2 text-left hover:text-primary-600 min-w-0" title="Ver estatísticas do atleta">
@@ -355,22 +383,61 @@ const GeneralStats: React.FC<GeneralProps> = ({ students, groups, transactions, 
 
         <Card title="Artilheiros" icon={Trophy} right={<span className="text-xs text-gray-400">clique para ver o atleta</span>}>
           {g.scorers.length === 0 ? <Empty text="Nenhum gol registrado no período." /> : (
-            <table className="w-full text-sm">
-              <thead><tr className="text-left text-[11px] text-gray-400 uppercase"><th className="py-1.5 w-8">#</th><th className="py-1.5">Atleta</th><th className="py-1.5 text-center">Jogos</th><th className="py-1.5 text-center">Gols</th><th className="py-1.5 text-center hidden sm:table-cell">Média</th></tr></thead>
-              <tbody className="divide-y">
-                {more.take('scorers', g.scorers).map((r, i) => (
-                  <tr key={r.s.id}>
-                    <td className="py-1.5 font-black text-gray-400">{i + 1}º</td>
-                    <td className="py-1.5 max-w-0 w-full"><StudentCell s={r.s} /></td>
-                    <td className="py-1.5 text-center text-gray-600">{r.games}</td>
-                    <td className="py-1.5 text-center font-black">⚽ {r.goals}</td>
-                    <td className="py-1.5 text-center text-gray-500 hidden sm:table-cell">{r.games ? n1(r.goals / r.games) : '—'}</td>
-                  </tr>
+            <>
+              {/* Filtro por categoria */}
+              <div className="flex flex-wrap gap-1.5 mb-3">
+                {['', ...scoring.cats].map(c => (
+                  <button key={c || 'geral'} type="button" onClick={() => { setScorerCat(c); if (more.open.scorers) more.toggle('scorers'); }}
+                    className={`px-2.5 py-1 rounded-full border text-[11px] font-bold ${scorerCat === c ? 'bg-gray-900 border-gray-900 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`}>
+                    {c || 'Geral'}
+                  </button>
                 ))}
-              </tbody>
-            </table>
+              </div>
+              {/* Média da seleção */}
+              <div className="grid grid-cols-3 gap-2 mb-3 text-center">
+                <div className="bg-gray-50 rounded-xl p-2"><p className="text-lg font-black text-gray-900">{shownScoring.goals}</p><p className="text-[11px] text-gray-500">gols de atletas</p></div>
+                <div className="bg-gray-50 rounded-xl p-2"><p className="text-lg font-black text-gray-900">{shownScoring.games}</p><p className="text-[11px] text-gray-500">jogos</p></div>
+                <div className="bg-primary-50 rounded-xl p-2"><p className="text-lg font-black text-primary-700">{shownScoring.avg == null ? '—' : n1(shownScoring.avg)}</p><p className="text-[11px] text-gray-500">média de gols por jogo{scorerCat ? ` (${scorerCat})` : ' (geral)'}</p></div>
+              </div>
+              <table className="w-full text-sm">
+                <thead><tr className="text-left text-[11px] text-gray-400 uppercase"><th className="py-1.5 w-8">#</th><th className="py-1.5">Atleta</th><th className="py-1.5 text-center hidden sm:table-cell">Categoria</th><th className="py-1.5 text-center">Jogos</th><th className="py-1.5 text-center">Gols</th><th className="py-1.5 text-center">Média</th></tr></thead>
+                <tbody className="divide-y">
+                  {more.take('scorers', shownScoring.rows).map((r, i) => (
+                    <tr key={r.s.id}>
+                      <td className="py-1.5 font-black text-gray-400">{i + 1}º</td>
+                      <td className="py-1.5 max-w-0 w-full"><StudentCell s={r.s} /></td>
+                      <td className="py-1.5 text-center text-gray-500 text-xs whitespace-nowrap hidden sm:table-cell">{categoryOf(r.s)}</td>
+                      <td className="py-1.5 text-center text-gray-600">{r.games}</td>
+                      <td className="py-1.5 text-center font-black whitespace-nowrap">⚽ {r.goals}</td>
+                      <td className="py-1.5 text-center text-gray-500">{r.games ? n1(r.goals / r.games) : '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <ShowAllButton total={shownScoring.rows.length} open={more.open.scorers} onToggle={() => more.toggle('scorers')} />
+
+              {/* Média por categoria (na visão geral) */}
+              {!scorerCat && scoring.perCat.length > 1 && (
+                <div className="mt-4 pt-3 border-t">
+                  <p className="text-xs font-bold text-gray-500 uppercase mb-2">Média por categoria</p>
+                  <table className="w-full text-sm">
+                    <thead><tr className="text-left text-[11px] text-gray-400 uppercase"><th className="py-1">Categoria</th><th className="py-1 text-center">Artilheiros</th><th className="py-1 text-center">Gols</th><th className="py-1 text-center">Jogos</th><th className="py-1 text-center">Média</th></tr></thead>
+                    <tbody className="divide-y">
+                      {scoring.perCat.map(c => (
+                        <tr key={c.cat} className="hover:bg-gray-50 cursor-pointer" onClick={() => setScorerCat(c.cat)} title={`Ver artilheiros ${c.cat}`}>
+                          <td className="py-1.5 font-bold text-gray-800">{c.cat}</td>
+                          <td className="py-1.5 text-center">{c.scorers}</td>
+                          <td className="py-1.5 text-center font-bold">{c.goals}</td>
+                          <td className="py-1.5 text-center">{c.games}</td>
+                          <td className="py-1.5 text-center font-black text-primary-700">{c.avg == null ? '—' : n1(c.avg)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </>
           )}
-          <ShowAllButton total={g.scorers.length} open={more.open.scorers} onToggle={() => more.toggle('scorers')} />
         </Card>
       </div>
 
