@@ -27,10 +27,11 @@ interface StudentsPageProps {
   onUpdateActivity: (a: Activity) => Promise<void>;
   onGenerateTuitions: (studentId?: string) => Promise<void>;
   initialFilter?: string;
+  initialOpen?: { studentId: string; tab?: 'DETAILS' | 'FINANCE' | 'ATTENDANCE' | 'OCCURRENCES' | 'PERFORMANCE' };
   currentUser?: User | null;
 }
 
-export const StudentsPage: React.FC<StudentsPageProps> = ({ students, groups, plans, transactions, activities, occurrences, onAddStudent, onBatchAddStudents, onUpdateStudent, onUpdateTransaction, onAddTransaction, onAddOccurrence, onAddActivity, onUpdateActivity, onGenerateTuitions, initialFilter, currentUser }) => {
+export const StudentsPage: React.FC<StudentsPageProps> = ({ students, groups, plans, transactions, activities, occurrences, onAddStudent, onBatchAddStudents, onUpdateStudent, onUpdateTransaction, onAddTransaction, onAddOccurrence, onAddActivity, onUpdateActivity, onGenerateTuitions, initialFilter, initialOpen, currentUser }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [ageFilter, setAgeFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -819,6 +820,18 @@ Equipe Garotos do Martinica 🏆`;
   const handleOpenHistory = (student: Student) => { handleOpenEdit(student); setActiveTab('FINANCE'); };
   const handleOpenAttendance = (student: Student) => { handleOpenEdit(student); setActiveTab('ATTENDANCE'); };
   const handleOpenOccurrences = (student: Student) => { handleOpenEdit(student); setActiveTab('OCCURRENCES'); };
+
+  // Abre a ficha de um aluno vinda de outra tela (ex.: Estatísticas → cobranças em aberto).
+  const openedFromNavRef = useRef<any>(null);
+  useEffect(() => {
+    if (!initialOpen?.studentId || openedFromNavRef.current === initialOpen) return;
+    const student = students.find(s => s.id === initialOpen.studentId);
+    if (!student) return; // espera os alunos carregarem
+    openedFromNavRef.current = initialOpen;
+    handleOpenEdit(student);
+    setActiveTab(initialOpen.tab || 'DETAILS');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialOpen, students]);
 
   const handleOpenEvaluateModal = (e: React.MouseEvent, studentId: string) => {
     e.stopPropagation();

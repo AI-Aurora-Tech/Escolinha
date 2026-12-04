@@ -1,6 +1,6 @@
 
 import React, { useState } from 'react';
-import { LayoutDashboard, Users, Calendar, Wallet, LogOut, Shirt, Ticket, X, Settings, Megaphone, KeyRound } from 'lucide-react';
+import { LayoutDashboard, Users, Calendar, Wallet, LogOut, Shirt, Ticket, X, Settings, Megaphone, KeyRound, BarChart3 } from 'lucide-react';
 import { User, UserRole } from '../types';
 import { ChangePasswordModal } from './ChangePasswordModal';
 
@@ -23,6 +23,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentUser, currentPage, onNa
     { id: 'students', label: currentUser.role === UserRole.RESPONSAVEL ? 'Meus Filhos' : 'Alunos & Responsáveis', icon: Users, roles: [UserRole.ADMIN, UserRole.PROFESSOR, UserRole.RESPONSAVEL] },
     { id: 'groups', label: 'Grupos', icon: Shirt, roles: [UserRole.ADMIN, UserRole.PROFESSOR] },
     { id: 'plans', label: 'Planos', icon: Ticket, roles: [UserRole.ADMIN] },
+    { id: 'estatisticas', label: 'Estatísticas', icon: BarChart3, roles: [UserRole.ADMIN, UserRole.PROFESSOR] },
     { id: 'schedule', label: 'Agenda', icon: Calendar, roles: [UserRole.ADMIN, UserRole.PROFESSOR, UserRole.RESPONSAVEL] },
     { id: 'finance', label: 'Fluxo de Caixa', icon: Wallet, roles: [UserRole.ADMIN] },
     { id: 'marketing', label: 'Marketing / Captação', icon: Megaphone, roles: [UserRole.ADMIN] },
