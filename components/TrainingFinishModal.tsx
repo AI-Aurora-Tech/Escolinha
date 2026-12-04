@@ -91,7 +91,7 @@ export const TrainingFinishModal: React.FC<Props> = ({ activity, athletes, mode 
         <div className="shrink-0 flex justify-between items-start gap-3 px-4 sm:px-6 pt-4 sm:pt-5 pb-3 border-b">
           <div className="min-w-0">
             <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2">{isGame ? <><Star className="w-5 h-5 text-yellow-500 fill-yellow-400" /> Notas da partida</> : <><Flag className="w-5 h-5 text-orange-600" /> Encerrar treino</>}</h3>
-            <p className="text-xs text-gray-500 truncate">{activity.title}{isGame && activity.opponent ? ` x ${activity.opponent}` : ''}{isGame && typeof activity.homeScore === 'number' && typeof activity.awayScore === 'number' ? ` (${activity.homeScore} x ${activity.awayScore})` : ''} · {activity.date.split('-').reverse().join('/')} {activity.startTime}</p>
+            <p className="text-xs text-gray-500 truncate">{activity.title}{isGame && activity.opponent ? ` x ${activity.opponent}` : ''}{isGame && typeof activity.homeScore === 'number' && typeof activity.awayScore === 'number' ? ` (${activity.homeScore} x ${activity.awayScore})` : ''} · {activity.date.split('-').reverse().join('/')} {activity.startTime}{!isGame && activity.endTime ? ` às ${activity.endTime}` : ''}</p>
           </div>
           <button onClick={onClose} aria-label="Fechar" className="shrink-0 p-2 -m-2 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100"><X className="w-6 h-6" /></button>
         </div>

@@ -1105,7 +1105,7 @@ Equipe Garotos do Martinica 🏆`;
       
       return {
         "Data": formatDate(act.date),
-        "Hora": act.startTime,
+        "Hora": act.type !== 'GAME' && act.endTime ? `${act.startTime} às ${act.endTime}` : act.startTime,
         "Tipo": act.type === 'GAME' ? 'Jogo' : 'Treino',
         "Atividade": act.title,
         "Status": isPresent ? 'Presença' : 'Falta',
@@ -1869,7 +1869,7 @@ Equipe Garotos do Martinica 🏆`;
                                         <div key={act.id} className="p-4 flex items-center justify-between hover:bg-gray-50 transition-colors">
                                             <div className="flex items-center gap-4">
                                                 <div className="p-2 rounded-lg bg-yellow-100 text-yellow-600"><Trophy className="w-5 h-5" /></div>
-                                                <div><p className="font-bold text-sm text-gray-800">{act.title}</p><p className="text-xs text-gray-400">{formatDate(act.date)} • {act.startTime}</p></div>
+                                                <div><p className="font-bold text-sm text-gray-800">{act.title}</p><p className="text-xs text-gray-400">{formatDate(act.date)} • {act.startTime}{act.type !== 'GAME' && act.endTime ? ` às ${act.endTime}` : ''}</p></div>
                                             </div>
                                             <div className="flex items-center gap-4">
                                                 {goals > 0 && <span className="bg-yellow-100 text-yellow-700 px-3 py-1 rounded-full text-[10px] font-black border border-yellow-200">⚽ {goals} GOLS</span>}
@@ -1894,7 +1894,7 @@ Equipe Garotos do Martinica 🏆`;
                                         <div key={act.id} className="p-4 flex items-center justify-between hover:bg-gray-50 transition-colors">
                                             <div className="flex items-center gap-4">
                                                 <div className="p-2 rounded-lg bg-blue-100 text-blue-600"><Zap className="w-5 h-5" /></div>
-                                                <div><p className="font-bold text-sm text-gray-800">{act.title}</p><p className="text-xs text-gray-400">{formatDate(act.date)} • {act.startTime}</p></div>
+                                                <div><p className="font-bold text-sm text-gray-800">{act.title}</p><p className="text-xs text-gray-400">{formatDate(act.date)} • {act.startTime}{act.type !== 'GAME' && act.endTime ? ` às ${act.endTime}` : ''}</p></div>
                                             </div>
                                             <div className="flex items-center gap-4">
                                                 <span className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-tighter border ${isPresent ? 'bg-green-100 text-green-700 border-green-200' : 'bg-red-100 text-red-700 border-red-200'}`}>{isPresent ? 'Presença' : 'Falta'}</span>

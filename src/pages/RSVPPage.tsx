@@ -323,6 +323,7 @@ export const RSVPPage: React.FC = () => {
                 <p className="text-sm text-gray-600">
                   Início:{" "}
                   <span className="font-bold">{activity.startTime}</span>
+                  {activity.type !== 'GAME' && activity.endTime && <> • Término: <span className="font-bold">{activity.endTime}</span></>}
                   {activity.presentationTime &&
                     ` • Apresentação: ${activity.presentationTime}`}
                   {activity.directToGameTime &&
