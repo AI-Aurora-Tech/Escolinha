@@ -176,15 +176,19 @@ const GeneralStats: React.FC<GeneralProps> = ({ students, groups, transactions, 
     const byId = new Map(students.map(s => [s.id, s]));
 
     // Aluno matriculado na data da atividade (pela matrícula e pela inativação).
+    // Só conta o período em que o aluno esteve ativo: da matrícula até a inativação.
+    // Inativo sem data de inativação: não dá para saber até quando, então não entra como esperado.
     const enrolledOn = (s: Student, d: string) =>
-      (!s.enrollmentDate || s.enrollmentDate.slice(0, 10) <= d) && (s.active || !s.inactivationDate || s.inactivationDate.slice(0, 10) >= d);
-    // Lista de quem era esperado na atividade (grupo ou convocados), como na Agenda.
+      (!s.enrollmentDate || s.enrollmentDate.slice(0, 10) <= d)
+      && (s.active || (!!s.inactivationDate && s.inactivationDate.slice(0, 10) >= d));
+    // Lista de quem era esperado na atividade (grupo ou convocados), como na Agenda;
+    // quem esteve presente sempre entra (se foi, estava ativo).
     const expectedOf = (a: Activity): string[] => {
       const d = a.date.slice(0, 10);
       const base = a.groupId
         ? students.filter(s => (s.groupIds || []).includes(a.groupId!) && enrolledOn(s, d)).map(s => s.id)
-        : (a.participants || []);
-      return [...new Set([...base, ...(a.attendance || [])])];
+        : (a.participants || []).filter(id => { const s = byId.get(id); return !!s && enrolledOn(s, d); });
+      return [...new Set([...base, ...(a.attendance || []).filter(id => byId.has(id))])];
     };
 
     const acts = activities.filter(a => a.type !== 'MONTHLY_EVALUATION' && inPeriod(a.date) && (!groupId || a.groupId === groupId
@@ -229,7 +233,8 @@ const GeneralStats: React.FC<GeneralProps> = ({ students, groups, transactions, 
       const r = bump(id); r.trainExp++; if ((t.attendance || []).includes(id)) r.trainPresent++;
     }
     const rows = [...perStudent.entries()].map(([id, r]) => ({ s: byId.get(id)!, ...r, freq: pct(r.trainPresent, r.trainExp) }));
-    const scorers = rows.filter(r => r.goals > 0).sort((a, b) => b.goals - a.goals || a.games - b.games || a.s.name.localeCompare(b.s.name));
+    // Artilheiros: só alunos ativos.
+    const scorers = rows.filter(r => r.goals > 0 && r.s.active).sort((a, b) => b.goals - a.goals || a.games - b.games || a.s.name.localeCompare(b.s.name));
     const mostPresent = rows.filter(r => r.trainExp >= 3 && r.s.active).sort((a, b) => (b.freq ?? 0) - (a.freq ?? 0) || b.trainPresent - a.trainPresent);
     const leastPresent = rows.filter(r => r.trainExp >= 3 && r.s.active && (r.freq ?? 0) < 50).sort((a, b) => (a.freq ?? 0) - (b.freq ?? 0));
 
@@ -305,7 +310,7 @@ const GeneralStats: React.FC<GeneralProps> = ({ students, groups, transactions, 
     const summarize = (cat: string) => {
       const rows = g.scorers.filter(r => !cat || categoryOf(r.s) === cat);
       const goals = rows.reduce((n, r) => n + r.goals, 0);
-      const gamesCount = withScore.filter(x => (x.attendance || []).some(id => byId.has(id) && (!cat || categoryOf(byId.get(id)) === cat))).length;
+      const gamesCount = withScore.filter(x => (x.attendance || []).some(id => byId.get(id)?.active && (!cat || categoryOf(byId.get(id)) === cat))).length;
       return { cat, rows, goals, games: gamesCount, scorers: rows.length, avg: gamesCount ? goals / gamesCount : null };
     };
     const cats = [...new Set(g.scorers.map(r => categoryOf(r.s)))].sort((a, b) => categoryOrder(a) - categoryOrder(b));
