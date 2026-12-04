@@ -376,6 +376,7 @@ const AppContent: React.FC = () => {
             homeScore: a.home_score,
             awayScore: a.away_score,
             scorers: a.scorers || [],
+            walkover: a.walkover || undefined,
             groupId: a.group_id,
             participants: a.participants || [],
             date: a.date,
@@ -981,6 +982,8 @@ const AppContent: React.FC = () => {
           home_score: a.homeScore, 
           away_score: a.awayScore, 
           scorers: a.scorers || [], 
+          // A coluna walkover só é enviada quando usada (funciona antes de rodar add_walkover.sql).
+          ...(a.walkover ? { walkover: a.walkover } : {}),
           group_id: safeId(a.groupId), 
           participants: a.participants || [], 
           date: a.date, 
@@ -1001,7 +1004,9 @@ const AppContent: React.FC = () => {
 
       if (error) {
         console.error("Error creating activity:", error);
-        alert(`Erro ao criar atividade: ${error.message}`);
+        alert(/walkover/i.test(error.message)
+          ? 'Para salvar resultado por W.O., execute uma vez o arquivo add_walkover.sql no SQL Editor do Supabase.'
+          : `Erro ao criar atividade: ${error.message}`);
         return;
       }
 
@@ -1020,6 +1025,7 @@ const AppContent: React.FC = () => {
           homeScore: newActivityData.home_score,
           awayScore: newActivityData.away_score,
           scorers: newActivityData.scorers || [],
+          walkover: newActivityData.walkover || undefined,
           groupId: newActivityData.group_id,
           participants: newActivityData.participants || [],
           date: newActivityData.date,
@@ -1046,9 +1052,18 @@ const AppContent: React.FC = () => {
           away_score: a.awayScore, scorers: a.scorers, group_id: safeId(a.groupId), 
           participants: a.participants, date: a.date, start_time: a.startTime, 
           end_time: a.endTime, recurrence: a.recurrence, attendance: a.attendance, 
-          fee_payments: a.feePayments, lineup: (a.type === 'TRAINING' || a.type === 'MONTHLY_EVALUATION') ? a.evaluations : a.lineup, description: a.description
+          fee_payments: a.feePayments, lineup: (a.type === 'TRAINING' || a.type === 'MONTHLY_EVALUATION') ? a.evaluations : a.lineup, description: a.description,
+          // W.O.: só envia a coluna quando é usada ou precisa ser limpa (funciona antes de rodar add_walkover.sql).
+          ...(a.walkover || originalActivity?.walkover ? { walkover: a.walkover || null } : {}),
       };
-      await supabase.from('activities').update(payload).eq('id', a.id);
+      const { error: updateError } = await supabase.from('activities').update(payload).eq('id', a.id);
+      if (updateError) {
+          console.error('Error updating activity:', updateError);
+          alert(/walkover/i.test(updateError.message)
+              ? 'Para salvar resultado por W.O., execute uma vez o arquivo add_walkover.sql no SQL Editor do Supabase.'
+              : `Erro ao salvar atividade: ${updateError.message}`);
+          return;
+      }
 
       const isGameWithFee = a.type === 'GAME' && a.fee && a.fee > 0;
       const wasGameWithFee = originalActivity?.type === 'GAME' && originalActivity.fee && originalActivity.fee > 0;

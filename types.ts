@@ -161,6 +161,7 @@ export interface Activity {
   homeScore?: number; 
   awayScore?: number; 
   scorers?: string[]; 
+  walkover?: 'WIN' | 'LOSS'; // resultado por W.O. (3 x 0 a favor ou 0 x 3 contra), sem artilheiros
   groupId?: string; 
   participants?: string[]; 
   date: string; 

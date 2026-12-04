@@ -179,6 +179,20 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
 
   const handleDelete = (id: string) => { if (confirm('Excluir atividade?')) { onDeleteActivity?.(id); if (selectedActivityId === id) setSelectedActivityId(null); } };
 
+  // Resultado por W.O.: placar fixo (3 x 0 a favor / 0 x 3 contra) e sem artilheiros.
+  const setWalkover = (wo: 'WIN' | 'LOSS' | undefined) => {
+    if (wo === 'WIN') setNewActivity({ ...newActivity, walkover: 'WIN', homeScore: 3, awayScore: 0, scorers: [] });
+    else if (wo === 'LOSS') setNewActivity({ ...newActivity, walkover: 'LOSS', homeScore: 0, awayScore: 3, scorers: [] });
+    else setNewActivity({ ...newActivity, walkover: undefined, homeScore: newActivity.walkover ? 0 : newActivity.homeScore, awayScore: newActivity.walkover ? 0 : newActivity.awayScore });
+  };
+  const walkoverPicker = (
+    <div className="grid grid-cols-3 gap-2">
+      {([[undefined, 'Placar normal'], ['WIN', 'W.O. a favor (3 x 0)'], ['LOSS', 'W.O. contra (0 x 3)']] as const).map(([v, label]) => (
+        <button key={label} type="button" onClick={() => setWalkover(v as any)} className={`px-2 py-2 rounded-lg border text-[11px] font-black uppercase leading-tight transition-colors ${(newActivity.walkover || undefined) === v ? 'bg-gray-900 border-gray-900 text-white' : 'bg-white border-gray-200 text-gray-500 hover:bg-gray-50'}`}>{label}</button>
+      ))}
+    </div>
+  );
+
   const updateScorer = (index: number, studentId: string) => {
     const newScorers = [...(newActivity.scorers || [])];
     newScorers[index] = studentId;
@@ -192,7 +206,8 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
           fee: hasFee ? (newActivity.fee || 0) : 0, 
           groupId: targetType === 'GROUP' ? newActivity.groupId : undefined, 
           participants: targetType === 'INDIVIDUAL' ? Array.from(selectedStudentIds) : (targetType === 'GROUP' && newActivity.groupId ? students.filter(s => s.active && (s.groupIds || []).includes(newActivity.groupId!)).map(s => s.id) : []), 
-          scorers: newActivity.type === 'GAME' ? (newActivity.scorers || []).slice(0, newActivity.homeScore || 0) : [] 
+          scorers: newActivity.type === 'GAME' && !newActivity.walkover ? (newActivity.scorers || []).slice(0, newActivity.homeScore || 0) : [],
+          walkover: newActivity.type === 'GAME' ? newActivity.walkover : undefined
       };
       
       if(activityData.title && (activityData.groupId || activityData.participants?.length)) {
@@ -210,7 +225,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
     const activityData = {
       ...newActivity,
       id: editingId,
-      scorers: (newActivity.scorers || []).slice(0, newActivity.homeScore || 0)
+      scorers: newActivity.walkover ? [] : (newActivity.scorers || []).slice(0, newActivity.homeScore || 0)
     } as Activity;
 
     // REGRA DE HISTÓRICO: Se o jogo pertencia a um grupo, agora que acabou,
@@ -495,7 +510,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
         const h = a.homeScore || 0; const v = a.awayScore || 0;
         goalsFor += h; goalsAgainst += v;
         if (h > v) wins++; else if (h < v) losses++; else draws++;
-        return [formatDate(a.date), a.title, a.opponent || '-', `${h} x ${v}`];
+        return [formatDate(a.date), a.title, a.opponent || '-', `${h} x ${v}${a.walkover ? ' (W.O.)' : ''}`];
     });
 
     autoTable(doc, { startY: 35, head: [['Data', 'Atividade', 'Adversário', 'Placar']], body: tableData, headStyles: { fillColor: [249, 115, 22] } });
@@ -691,7 +706,9 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
               msg = `⚽ *COBRANÇA DE TAXA - Garotos do Martinica*\n\nOlá *${student.guardian.name}*! Notamos que a taxa referente ao jogo *${notifyActivity.title}* do atleta *${student.name}* (presente na partida) ainda não foi regularizada.\n\n💰 Valor: *R$ ${notifyActivity.fee?.toFixed(2)}*\n\n*Pagamento via PIX (Celular):* 11987019721\nNome: CLUBE DESPORTIVO MUNICIPAL JARDIM MARTINICA\n\nPor favor, realize o pagamento para mantermos o histórico financeiro em dia. Caso já tenha pago, favor desconsiderar.`;
           } else if (isResults) {
               msg = `⚽ *RESULTADO DE JOGO - Garotos do Martinica*\n\nOlá ${student.guardian.name}, o jogo de hoje terminou! 🏆\nAtleta: *${student.name}*\n\n📌 *${notifyActivity.title}*\n⚔️ Adversário: *${notifyActivity.opponent || 'Não informado'}*\n\n📊 *PLACAR FINAL:* \n*GAROTOS ${notifyActivity.homeScore} X ${notifyActivity.awayScore} ${notifyActivity.opponent || 'ADVERSÁRIO'}*\n`;
-              if ((notifyActivity.homeScore || 0) > 0 && notifyActivity.scorers && notifyActivity.scorers.length > 0) {
+              if (notifyActivity.walkover) {
+                  msg += `\n📝 *Resultado por W.O.* (${notifyActivity.walkover === 'WIN' ? 'vitória' : 'derrota'})`;
+              } else if ((notifyActivity.homeScore || 0) > 0 && notifyActivity.scorers && notifyActivity.scorers.length > 0) {
                   msg += `\n⚽ *NOSSOS GOLS:*`;
                   const goalCounts = notifyActivity.scorers.reduce((acc, sid) => { acc[sid] = (acc[sid] || 0) + 1; return acc; }, {} as Record<string, number>);
                   Object.entries(goalCounts).forEach(([sid, count]) => {
@@ -781,7 +798,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
                                   {isFinished && <span className="bg-green-100 text-green-700 text-[10px] px-1.5 py-0.5 rounded-full font-black ml-2 uppercase border border-green-200">Finalizado</span>}
                                 </h4>
                                 {a.type === 'GAME' && isFinished && (<div className="mt-3 p-3 bg-yellow-50 rounded-lg border border-yellow-100">
-                                    <div className="font-bold text-sm mb-2 text-gray-600 uppercase tracking-tight">{a.opponent || 'Adversário não informado'}</div>
+                                    <div className="font-bold text-sm mb-2 text-gray-600 uppercase tracking-tight">{a.opponent || 'Adversário não informado'}{a.walkover && <span className="ml-2 bg-gray-800 text-white text-[10px] px-1.5 py-0.5 rounded font-black normal-case">{a.walkover === 'WIN' ? 'Vitória por W.O.' : 'Derrota por W.O.'}</span>}</div>
                                     <div className="flex items-center gap-4"><div className="text-center"><span className="text-[10px] text-gray-400 block font-bold">GAROTOS</span><span className="text-2xl font-black text-primary-600">{a.homeScore}</span></div><span className="text-gray-300 font-bold text-lg">X</span><div className="text-center"><span className="text-[10px] text-gray-400 block font-bold">VISITANTE</span><span className="text-2xl font-black text-gray-700">{a.awayScore}</span></div></div>
                                 </div>)}
                                 <div className="flex flex-wrap gap-3 mt-3 text-sm text-gray-500">
@@ -982,13 +999,15 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
                 <form onSubmit={handleFinishMatchSubmit} className="space-y-6">
                     <div className="p-4 bg-gray-50 rounded-xl border border-gray-100">
                       <p className="text-xs font-bold text-gray-400 uppercase mb-3 text-center tracking-widest">Placar Final</p>
+                      <div className="mb-4">{walkoverPicker}</div>
                       <div className="flex items-center gap-4">
-                          <div className="flex-1 text-center"><label className="block text-[10px] font-black text-primary-600 mb-1 uppercase">Garotos</label><input type="number" min="0" className="w-20 mx-auto border-2 border-gray-200 rounded-xl p-3 text-center text-3xl font-black focus:border-primary-500 outline-none transition-all" value={newActivity.homeScore} onChange={e => setNewActivity({...newActivity, homeScore: parseInt(e.target.value) || 0})} /></div>
+                          <div className="flex-1 text-center"><label className="block text-[10px] font-black text-primary-600 mb-1 uppercase">Garotos</label><input type="number" min="0" disabled={!!newActivity.walkover} className="w-20 mx-auto border-2 border-gray-200 rounded-xl p-3 text-center text-3xl font-black focus:border-primary-500 outline-none transition-all disabled:bg-gray-100 disabled:text-gray-500" value={newActivity.homeScore} onChange={e => setNewActivity({...newActivity, homeScore: parseInt(e.target.value) || 0})} /></div>
                           <div className="text-2xl font-light text-gray-300 pt-4">X</div>
-                          <div className="flex-1 text-center"><label className="block text-[10px] font-black text-gray-400 mb-1 uppercase truncate">{newActivity.opponent || 'Visitante'}</label><input type="number" min="0" className="w-20 mx-auto border-2 border-gray-200 rounded-xl p-3 text-center text-3xl font-black focus:border-gray-400 outline-none transition-all" value={newActivity.awayScore} onChange={e => setNewActivity({...newActivity, awayScore: parseInt(e.target.value) || 0})} /></div>
+                          <div className="flex-1 text-center"><label className="block text-[10px] font-black text-gray-400 mb-1 uppercase truncate">{newActivity.opponent || 'Visitante'}</label><input type="number" min="0" disabled={!!newActivity.walkover} className="w-20 mx-auto border-2 border-gray-200 rounded-xl p-3 text-center text-3xl font-black focus:border-gray-400 outline-none transition-all disabled:bg-gray-100 disabled:text-gray-500" value={newActivity.awayScore} onChange={e => setNewActivity({...newActivity, awayScore: parseInt(e.target.value) || 0})} /></div>
                       </div>
+                      {newActivity.walkover && <p className="mt-3 text-xs text-center text-gray-500">Resultado por W.O.: não é preciso informar quem marcou os gols.</p>}
                     </div>
-                    {(newActivity.homeScore || 0) > 0 && (<div className="space-y-3"><label className="block text-xs font-black text-gray-500 uppercase tracking-wider">Artilheiros (Garotos)</label><div className="max-h-48 overflow-y-auto pr-2 space-y-2">{Array.from({ length: Math.min(newActivity.homeScore || 0, 20) }).map((_, idx) => (<div key={idx} className="flex items-center gap-2 bg-gray-50 p-2 rounded-lg border border-gray-100"><span className="text-[10px] font-black text-primary-600 w-8">GOL {idx + 1}</span><select className="flex-1 border rounded-lg p-2 bg-white text-xs outline-none focus:ring-2 focus:ring-primary-500" value={newActivity.scorers?.[idx] || ''} onChange={e => updateScorer(idx, e.target.value)} required><option value="">Quem marcou?</option>{getAttendeesList(newActivity).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>))}</div></div>)}
+                    {!newActivity.walkover && (newActivity.homeScore || 0) > 0 && (<div className="space-y-3"><label className="block text-xs font-black text-gray-500 uppercase tracking-wider">Artilheiros (Garotos)</label><div className="max-h-48 overflow-y-auto pr-2 space-y-2">{Array.from({ length: Math.min(newActivity.homeScore || 0, 20) }).map((_, idx) => (<div key={idx} className="flex items-center gap-2 bg-gray-50 p-2 rounded-lg border border-gray-100"><span className="text-[10px] font-black text-primary-600 w-8">GOL {idx + 1}</span><select className="flex-1 border rounded-lg p-2 bg-white text-xs outline-none focus:ring-2 focus:ring-primary-500" value={newActivity.scorers?.[idx] || ''} onChange={e => updateScorer(idx, e.target.value)} required><option value="">Quem marcou?</option>{getAttendeesList(newActivity).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>))}</div></div>)}
                     <div className="flex flex-col gap-3 pt-4 border-t"><button type="submit" className="w-full py-4 bg-primary-600 text-white rounded-xl font-black shadow-lg shadow-primary-200 hover:bg-primary-700 transition-all uppercase tracking-tighter">SALVAR RESULTADO</button><button type="button" onClick={() => setShowFinishModal(false)} className="w-full py-3 text-gray-500 font-bold hover:bg-gray-100 rounded-xl transition-colors">Voltar</button></div>
                 </form>
              </div>
@@ -1006,10 +1025,11 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
                     <div><label className="block text-sm font-bold text-gray-700 mb-1">Título da Atividade</label><input className="w-full border border-gray-200 rounded-lg p-2.5 outline-none focus:ring-2 focus:ring-primary-500 transition-shadow" placeholder="Ex: Treino Técnico, Amistoso..." required value={newActivity.title} onChange={e => setNewActivity({...newActivity, title: e.target.value})} /></div>
                     {newActivity.type === 'GAME' && (<div className="bg-yellow-50 p-4 rounded-xl border border-yellow-100 space-y-4">
                              <div><label className="block text-[10px] font-black text-yellow-800 uppercase mb-1">Equipe Adversária</label><input type="text" className="w-full border border-yellow-200 rounded-lg p-2 bg-white outline-none focus:ring-2 focus:ring-yellow-500" placeholder="Nome do time..." value={newActivity.opponent} onChange={e => setNewActivity({...newActivity, opponent: e.target.value})} /></div>
+                             {walkoverPicker}
                              <div className="flex items-center gap-4 bg-white p-3 rounded-xl border border-yellow-100 shadow-sm">
-                                 <div className="flex-1 text-center"><label className="block text-[10px] font-black text-primary-600 mb-1">GAROTOS</label><input type="number" min="0" className="w-16 mx-auto border rounded-lg p-2 text-center text-2xl font-black" value={newActivity.homeScore ?? ''} onChange={e => setNewActivity({...newActivity, homeScore: e.target.value === '' ? undefined : parseInt(e.target.value)})} /></div>
+                                 <div className="flex-1 text-center"><label className="block text-[10px] font-black text-primary-600 mb-1">GAROTOS</label><input type="number" min="0" disabled={!!newActivity.walkover} className="w-16 mx-auto border rounded-lg p-2 text-center text-2xl font-black disabled:bg-gray-100 disabled:text-gray-500" value={newActivity.homeScore ?? ''} onChange={e => setNewActivity({...newActivity, homeScore: e.target.value === '' ? undefined : parseInt(e.target.value)})} /></div>
                                  <div className="text-2xl font-light text-gray-300">X</div>
-                                 <div className="flex-1 text-center"><label className="block text-[10px] font-black text-gray-400 mb-1">VISITANTE</label><input type="number" min="0" className="w-16 mx-auto border rounded-lg p-2 text-center text-2xl font-black" value={newActivity.awayScore ?? ''} onChange={e => setNewActivity({...newActivity, awayScore: e.target.value === '' ? undefined : parseInt(e.target.value)})} /></div>
+                                 <div className="flex-1 text-center"><label className="block text-[10px] font-black text-gray-400 mb-1">VISITANTE</label><input type="number" min="0" disabled={!!newActivity.walkover} className="w-16 mx-auto border rounded-lg p-2 text-center text-2xl font-black disabled:bg-gray-100 disabled:text-gray-500" value={newActivity.awayScore ?? ''} onChange={e => setNewActivity({...newActivity, awayScore: e.target.value === '' ? undefined : parseInt(e.target.value)})} /></div>
                              </div>
 
                              <div><label className="block text-[10px] font-black text-yellow-800 uppercase mb-1">Local de Apresentação</label><input type="text" className="w-full border border-yellow-200 rounded-lg p-2 bg-white outline-none focus:ring-2 focus:ring-yellow-500" placeholder="Ex: Sede do Clube..." value={newActivity.presentationLocation || ''} onChange={e => setNewActivity({...newActivity, presentationLocation: e.target.value})} /></div>
