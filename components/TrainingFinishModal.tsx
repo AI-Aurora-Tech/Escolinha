@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { X, Star, Flag, CheckCircle, XCircle, ClipboardList } from 'lucide-react';
 import { Activity, Student } from '../types';
+import { TrainingPlanView } from './TrainingPlan';
 
 interface Props {
   activity: Activity;
@@ -100,7 +101,7 @@ export const TrainingFinishModal: React.FC<Props> = ({ activity, athletes, mode 
           {!isGame && activity.trainingPlan && (
             <div className="bg-blue-50 border border-blue-100 rounded-xl p-3 text-sm text-blue-900">
               <p className="text-[11px] font-black uppercase tracking-wide text-blue-700 mb-1 flex items-center gap-1"><ClipboardList className="w-3.5 h-3.5" /> O que foi planejado</p>
-              <p className="whitespace-pre-wrap">{activity.trainingPlan}</p>
+              <TrainingPlanView raw={activity.trainingPlan} start={activity.startTime} end={activity.endTime} />
             </div>
           )}
 
