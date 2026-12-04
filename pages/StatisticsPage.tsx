@@ -3,7 +3,7 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContaine
 import {
   Search, X, BarChart3, ExternalLink, CalendarCheck, Trophy, Star, Wallet, AlertTriangle, User as UserIcon, FileText, Phone, MapPin, CheckCircle2, XCircle, Shield,
 } from 'lucide-react';
-import { Student, Group, Plan, Transaction, Activity, Occurrence, User, UserRole, PaymentStatus, TransactionType } from '../types';
+import { Student, Group, Plan, Transaction, Activity, Occurrence, User, UserRole, PaymentStatus, TransactionType, OWN_GOAL_ID } from '../types';
 
 interface Props {
   students: Student[];
@@ -189,6 +189,7 @@ const GeneralStats: React.FC<GeneralProps> = ({ students, groups, transactions, 
     const goalsFor = played.reduce((n, x) => n + (x.homeScore || 0), 0);
     const goalsAgainst = played.reduce((n, x) => n + (x.awayScore || 0), 0);
     const cleanSheets = played.filter(x => x.awayScore === 0).length;
+    const ownGoals = played.reduce((n, x) => n + (x.scorers || []).filter(id => id === OWN_GOAL_ID).length, 0); // gols contra do adversário
     const points = wins * 3 + draws;
     const efficiency = played.length ? Math.round((points / (played.length * 3)) * 100) : null;
 
@@ -261,7 +262,7 @@ const GeneralStats: React.FC<GeneralProps> = ({ students, groups, transactions, 
 
     return {
       from, to, trainings: trainings.length, games: games.length, played: played.length,
-      trainRate, gameRate, wins, draws, losses, goalsFor, goalsAgainst, cleanSheets, efficiency,
+      trainRate, gameRate, wins, draws, losses, goalsFor, goalsAgainst, cleanSheets, ownGoals, efficiency,
       scorers, mostPresent, leastPresent, monthly, perGroup, gamesList: games,
       evals: evals.length, evalAvg, evalOverall,
       activeCount: active.length, competitive: active.filter(s => s.competitive).length, inactiveCount: scope.length - active.length, newcomers, leavers, medicalExpired,
@@ -302,7 +303,7 @@ const GeneralStats: React.FC<GeneralProps> = ({ students, groups, transactions, 
         <Kpi label="Empates" value={g.draws} />
         <Kpi label="Derrotas" value={g.losses} tone={g.losses ? 'bad' : 'default'} />
         <Kpi label="Aproveitamento" value={g.efficiency == null ? '—' : `${g.efficiency}%`} sub="pontos ganhos" tone={g.efficiency == null ? 'default' : g.efficiency >= 60 ? 'good' : g.efficiency >= 40 ? 'warn' : 'bad'} />
-        <Kpi label="Gols a favor" value={g.goalsFor} sub={g.played ? `${n1(g.goalsFor / g.played)} por jogo` : undefined} />
+        <Kpi label="Gols a favor" value={g.goalsFor} sub={g.played ? `${n1(g.goalsFor / g.played)} por jogo${g.ownGoals ? ` · ${g.ownGoals} gol(s) contra do adversário` : ''}` : undefined} />
         <Kpi label="Gols contra" value={g.goalsAgainst} sub={g.played ? `${n1(g.goalsAgainst / g.played)} por jogo` : undefined} />
         <Kpi label="Saldo de gols" value={g.goalsFor - g.goalsAgainst > 0 ? `+${g.goalsFor - g.goalsAgainst}` : g.goalsFor - g.goalsAgainst} sub={`${g.cleanSheets} jogo(s) sem sofrer gol`} tone={g.goalsFor - g.goalsAgainst > 0 ? 'good' : g.goalsFor - g.goalsAgainst < 0 ? 'bad' : 'default'} />
       </div>
