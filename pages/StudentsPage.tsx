@@ -1971,16 +1971,66 @@ Equipe Garotos do Martinica 🏆`;
                             } : null;
 
                             const lastTwoActivities = allStudentActivities.slice(0, 2);
+
+                            // Notas (1 a 5 estrelas) dadas ao aluno no encerramento dos treinos e nas partidas.
+                            const ratedActivities = activities
+                                .filter(a => a.type !== 'MONTHLY_EVALUATION' && typeof a.trainingRatings?.[editingId!] === 'number')
+                                .sort((a, b) => b.date.localeCompare(a.date));
+                            const ratedTrainings = ratedActivities.filter(a => a.type !== 'GAME');
+                            const ratedGames = ratedActivities.filter(a => a.type === 'GAME');
+                            const avgOf = (list: Activity[]) => list.length ? list.reduce((n, a) => n + a.trainingRatings![editingId!], 0) / list.length : null;
+                            const yearTrainings = ratedTrainings.filter(a => new Date(a.date).getFullYear() === currentYear);
+                            const yearGames = ratedGames.filter(a => new Date(a.date).getFullYear() === currentYear);
+                            const trainingAvg = avgOf(yearTrainings);
+                            const gameAvg = avgOf(yearGames);
+                            const teamAvgOf = (a: Activity) => { const v = Object.values(a.trainingRatings || {}); return v.length ? v.reduce((x, y) => x + y, 0) / v.length : null; };
+                            const recentTrainings = ratedActivities.slice(0, 8);
+                            const starRow = (v: number, size = 'w-4 h-4') => (
+                                <span className="flex items-center gap-0.5">{[1, 2, 3, 4, 5].map(i => <Star key={i} className={`${size} ${v >= i - 0.25 ? 'fill-yellow-400 text-yellow-400' : 'text-gray-300'}`} />)}</span>
+                            );
+                            // Média geral: critérios da avaliação mensal + nota nos treinos + nota nos jogos (mesmo peso).
+                            const overallParts = [...(avgPerformance ? Object.values(avgPerformance) : []), ...(trainingAvg != null ? [trainingAvg] : []), ...(gameAvg != null ? [gameAvg] : [])];
+                            const overallAvg = overallParts.length ? overallParts.reduce((a, b) => a + b, 0) / overallParts.length : null;
+
                             const hasAnyEvaluations = allStudentActivities.length > 0;
 
                             return (
                                 <>
-                                    {hasCurrentYearEvaluations && avgPerformance && (
+                                    {(hasCurrentYearEvaluations || trainingAvg != null || gameAvg != null) && (
                                         <div className="bg-gradient-to-br from-purple-600 to-indigo-700 p-6 rounded-xl border shadow-sm text-white">
-                                            <h4 className="font-bold mb-6 flex items-center gap-2">
-                                                <Trophy className="w-5 h-5 text-yellow-400" /> Média Consolidada ({currentYear})
-                                            </h4>
+                                            <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+                                                <h4 className="font-bold flex items-center gap-2">
+                                                    <Trophy className="w-5 h-5 text-yellow-400" /> Média Consolidada ({currentYear})
+                                                </h4>
+                                                {overallAvg != null && (
+                                                    <div className="flex items-center gap-2 bg-white/15 rounded-full px-3 py-1" title="Média dos critérios da avaliação mensal e das notas nos treinos e jogos">
+                                                        <span className="text-[10px] font-bold uppercase text-purple-100">Média geral</span>
+                                                        <span className="text-lg font-black">{overallAvg.toFixed(1)}</span>
+                                                        <span className="text-xs text-purple-200">/5</span>
+                                                    </div>
+                                                )}
+                                            </div>
                                             <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+                                                {trainingAvg != null && (
+                                                    <div className="bg-yellow-400/20 p-3 rounded-lg border border-yellow-300/40 shadow-sm flex flex-col items-center justify-center backdrop-blur-sm">
+                                                        <span className="text-[10px] font-bold text-yellow-100 uppercase mb-1 text-center">Nota nos treinos</span>
+                                                        <div className="flex items-center gap-1">
+                                                            <span className="text-xl font-black text-white">{trainingAvg.toFixed(1)}</span>
+                                                            <span className="text-xs text-purple-200">/5</span>
+                                                        </div>
+                                                        <span className="text-[10px] text-purple-100 mt-0.5">{yearTrainings.length} treino(s)</span>
+                                                    </div>
+                                                )}
+                                                {gameAvg != null && (
+                                                    <div className="bg-yellow-400/20 p-3 rounded-lg border border-yellow-300/40 shadow-sm flex flex-col items-center justify-center backdrop-blur-sm">
+                                                        <span className="text-[10px] font-bold text-yellow-100 uppercase mb-1 text-center">Nota nos jogos</span>
+                                                        <div className="flex items-center gap-1">
+                                                            <span className="text-xl font-black text-white">{gameAvg.toFixed(1)}</span>
+                                                            <span className="text-xs text-purple-200">/5</span>
+                                                        </div>
+                                                        <span className="text-[10px] text-purple-100 mt-0.5">{yearGames.length} jogo(s)</span>
+                                                    </div>
+                                                )}
                                                 {[
                                                     { key: 'habilidade', label: 'Habilidade' },
                                                     { key: 'tomadaDecisao', label: 'Tomada de Decisão' },
@@ -1988,7 +2038,7 @@ Equipe Garotos do Martinica 🏆`;
                                                     { key: 'comportamento', label: 'Comportamento' },
                                                     { key: 'disciplina', label: 'Disciplina' },
                                                     { key: 'comprometimento', label: 'Comprometimento' }
-                                                ].map(criterion => (
+                                                ].filter(() => !!avgPerformance).map(criterion => (
                                                     <div key={criterion.key} className="bg-white/10 p-3 rounded-lg border border-white/20 shadow-sm flex flex-col items-center justify-center backdrop-blur-sm">
                                                         <span className="text-[10px] font-bold text-purple-100 uppercase mb-1 text-center">{criterion.label}</span>
                                                         <div className="flex items-center gap-1">
@@ -2000,6 +2050,38 @@ Equipe Garotos do Martinica 🏆`;
                                             </div>
                                         </div>
                                     )}
+                                    <div className="bg-white p-6 rounded-xl border shadow-sm">
+                                        <div className="flex flex-wrap justify-between items-center gap-2 mb-4">
+                                            <h4 className="font-bold text-gray-700 flex items-center gap-2">
+                                                <Star className="w-5 h-5 text-yellow-500 fill-yellow-400" /> Notas nos treinos e jogos
+                                            </h4>
+                                            {ratedActivities.length > 0 && <span className="text-xs text-gray-400">{ratedTrainings.length} treino(s) e {ratedGames.length} jogo(s) avaliado(s) no total</span>}
+                                        </div>
+                                        {recentTrainings.length === 0 ? (
+                                            <div className="p-8 text-center text-gray-400 bg-gray-50 rounded-2xl border-2 border-dashed border-gray-200">
+                                                <p>Nenhuma nota registrada ainda. As notas aparecem aqui quando o professor encerra o treino ou dá as notas da partida na Agenda.</p>
+                                            </div>
+                                        ) : (
+                                            <div className="divide-y">
+                                                {recentTrainings.map(a => {
+                                                    const mine = a.trainingRatings![editingId!];
+                                                    const team = teamAvgOf(a);
+                                                    return (
+                                                        <div key={a.id} className="py-2.5 flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-3">
+                                                            <div className="flex-1 min-w-0">
+                                                                <p className="text-sm font-bold text-gray-800 truncate"><span className={`mr-1.5 text-[10px] font-black uppercase rounded px-1.5 py-0.5 ${a.type === 'GAME' ? 'bg-yellow-100 text-yellow-800' : 'bg-blue-100 text-blue-700'}`}>{a.type === 'GAME' ? 'Jogo' : 'Treino'}</span>{a.title}{a.type === 'GAME' && a.opponent ? ` x ${a.opponent}` : ''}</p>
+                                                                <p className="text-xs text-gray-400 flex items-center gap-1"><Calendar className="w-3 h-3" /> {formatDate(a.date)}{team != null ? ` · média ${a.type === 'GAME' ? 'do time' : 'da turma'} ${team.toFixed(1)}` : ''}</p>
+                                                            </div>
+                                                            <div className="flex items-center gap-2">
+                                                                {starRow(mine)}
+                                                                <span className="text-sm font-black text-gray-800 w-6 text-right">{mine}</span>
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        )}
+                                    </div>
                                     <div className="bg-white p-6 rounded-xl border shadow-sm">
                                         <div className="flex justify-between items-center mb-6">
                                             <h4 className="font-bold text-gray-700 flex items-center gap-2">

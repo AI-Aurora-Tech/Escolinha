@@ -43,6 +43,8 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
   const [showAddModal, setShowAddModal] = useState(false);
   const [showFinishModal, setShowFinishModal] = useState(false);
   const [trainingFinishId, setTrainingFinishId] = useState<string | null>(null); // treino sendo encerrado
+  const [gameRatingId, setGameRatingId] = useState<string | null>(null);         // jogo recebendo notas dos jogadores
+  const [planEdit, setPlanEdit] = useState<{ id: string; text: string } | null>(null); // edição rápida do plano do treino
   const [showLineupModal, setShowLineupModal] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -789,7 +791,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
                     const noResponseCount = attendeesCount - confirmedCount - declinedCount;
                     const isTraining = a.type !== 'GAME';
                     const isFinished = (a.type === 'GAME' && typeof a.homeScore === 'number' && typeof a.awayScore === 'number') || (isTraining && !!a.finishedAt);
-                    const tScore = isTraining ? trainingScore(a.trainingRatings) : null;
+                    const tScore = trainingScore(a.trainingRatings);
 
                     return (
                       <div key={a.id} className={`bg-white p-5 rounded-xl border transition-all cursor-pointer ${selectedActivityId === a.id ? 'border-primary-500 ring-1 ring-primary-500 shadow-md' : 'border-gray-100 hover:border-primary-200'}`} onClick={() => setSelectedActivityId(a.id)}>
@@ -804,6 +806,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
                                 {a.type === 'GAME' && isFinished && (<div className="mt-3 p-3 bg-yellow-50 rounded-lg border border-yellow-100">
                                     <div className="font-bold text-sm mb-2 text-gray-600 uppercase tracking-tight">{a.opponent || 'Adversário não informado'}{a.walkover && <span className="ml-2 bg-gray-800 text-white text-[10px] px-1.5 py-0.5 rounded font-black normal-case">{a.walkover === 'WIN' ? 'Vitória por W.O.' : 'Derrota por W.O.'}</span>}</div>
                                     <div className="flex items-center gap-4"><div className="text-center"><span className="text-[10px] text-gray-400 block font-bold">GAROTOS</span><span className="text-2xl font-black text-primary-600">{a.homeScore}</span></div><span className="text-gray-300 font-bold text-lg">X</span><div className="text-center"><span className="text-[10px] text-gray-400 block font-bold">VISITANTE</span><span className="text-2xl font-black text-gray-700">{a.awayScore}</span></div></div>
+                                    {tScore && (<div className="mt-2 pt-2 border-t border-yellow-200 flex flex-wrap items-center gap-2"><span className="text-[10px] font-black text-yellow-800 uppercase">Nota geral da partida</span><span className="text-lg font-black text-gray-900">{tScore.avg.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}</span><Stars value={Math.round(tScore.avg)} size="w-4 h-4" /><span className="text-xs text-gray-500">{tScore.count} jogador(es) avaliado(s)</span></div>)}
                                 </div>)}
                                 {isTraining && (a.trainingPlan || a.finishedAt) && (
                                   <div className="mt-3 p-3 bg-blue-50 rounded-lg border border-blue-100 text-sm">
@@ -853,8 +856,18 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
                                       </button>
                                     )}
                                     {isTraining && (
+                                      <button onClick={(e) => { e.stopPropagation(); setPlanEdit({ id: a.id, text: a.trainingPlan || '' }); }} className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors" title={a.trainingPlan ? 'Editar o que será realizado no treino' : 'Adicionar o que será realizado no treino'}>
+                                        <ClipboardList className={`w-4 h-4 ${a.trainingPlan ? 'fill-blue-100' : ''}`} />
+                                      </button>
+                                    )}
+                                    {isTraining && (
                                       <button onClick={(e) => { e.stopPropagation(); setTrainingFinishId(a.id); }} className="p-1.5 text-orange-600 hover:bg-orange-50 rounded-lg transition-colors" title={a.finishedAt ? 'Notas do treino' : 'Encerrar treino (dar notas)'}>
                                         <Flag className="w-4 h-4" />
+                                      </button>
+                                    )}
+                                    {a.type === 'GAME' && (
+                                      <button onClick={(e) => { e.stopPropagation(); setGameRatingId(a.id); }} className="p-1.5 text-yellow-500 hover:bg-yellow-50 rounded-lg transition-colors" title="Notas dos jogadores (1 a 5 estrelas)">
+                                        <Star className={`w-4 h-4 ${a.trainingRatings && Object.keys(a.trainingRatings).length ? 'fill-yellow-400' : ''}`} />
                                       </button>
                                     )}
                                     {a.type === 'GAME' && (
@@ -1169,6 +1182,59 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
             onSave={async ({ attendance, trainingRatings, finishedAt }) => {
               await onUpdateActivity({ ...act, attendance, trainingRatings, finishedAt });
               setTrainingFinishId(null);
+            }}
+          />
+        );
+      })()}
+
+      {planEdit && (() => {
+        const act = activities.find(x => x.id === planEdit.id);
+        if (!act) return null;
+        const savePlan = async () => {
+          await onUpdateActivity({ ...act, trainingPlan: planEdit.text.trim() || undefined });
+          setPlanEdit(null);
+        };
+        return (
+          <div className="fixed inset-0 z-50 overflow-y-auto bg-black/50 backdrop-blur-sm" onMouseDown={e => { if (e.target === e.currentTarget) setPlanEdit(null); }}>
+            <div className="flex min-h-full items-center justify-center p-2 sm:p-4" onMouseDown={e => { if (e.target === e.currentTarget) setPlanEdit(null); }}>
+              <div role="dialog" aria-modal="true" aria-label="O que será realizado no treino" className="bg-white rounded-2xl shadow-xl w-full max-w-lg p-4 sm:p-6">
+                <div className="flex justify-between items-start gap-3 mb-4">
+                  <div className="min-w-0">
+                    <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2"><ClipboardList className="w-5 h-5 text-blue-600" /> O que será realizado no treino</h3>
+                    <p className="text-xs text-gray-500 truncate">{act.title} · {formatDate(act.date)} {act.startTime}</p>
+                  </div>
+                  <button onClick={() => setPlanEdit(null)} aria-label="Fechar" className="shrink-0 p-2 -m-2 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100"><X className="w-6 h-6" /></button>
+                </div>
+                <textarea
+                  autoFocus
+                  className="w-full border border-blue-200 bg-blue-50/40 rounded-lg p-3 text-sm outline-none focus:ring-2 focus:ring-blue-500 resize-y min-h-[10rem]"
+                  placeholder={"Ex.:\n1. Aquecimento e alongamento (10 min)\n2. Passe e domínio em duplas (20 min)\n3. Finalização (20 min)\n4. Coletivo (30 min)"}
+                  value={planEdit.text}
+                  onChange={e => setPlanEdit({ ...planEdit, text: e.target.value })}
+                  onKeyDown={e => { if (e.key === 'Escape') setPlanEdit(null); if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) void savePlan(); }}
+                />
+                <div className="flex gap-2 mt-4">
+                  <button type="button" onClick={() => setPlanEdit(null)} className="flex-1 py-2.5 border rounded-xl text-sm font-bold text-gray-600 hover:bg-gray-50">Cancelar</button>
+                  <button type="button" onClick={() => void savePlan()} className="flex-1 py-2.5 bg-blue-600 text-white rounded-xl text-sm font-black hover:bg-blue-700">Salvar plano</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {gameRatingId && (() => {
+        const act = activities.find(x => x.id === gameRatingId);
+        if (!act) return null;
+        return (
+          <TrainingFinishModal
+            mode="GAME"
+            activity={act}
+            athletes={getAttendeesList(act)}
+            onClose={() => setGameRatingId(null)}
+            onSave={async ({ trainingRatings }) => {
+              await onUpdateActivity({ ...act, trainingRatings });
+              setGameRatingId(null);
             }}
           />
         );
