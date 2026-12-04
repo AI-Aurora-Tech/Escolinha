@@ -955,8 +955,8 @@ export const MarketingPage: React.FC<MarketingPageProps> = ({ currentUser }) => 
       )}
 
       {typeForm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-          <form onSubmit={handleSaveType} className="bg-white rounded-2xl shadow-xl w-full max-w-md p-6 space-y-4">
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/50 backdrop-blur-sm"><div className="flex min-h-full items-center justify-center p-2 sm:p-4">
+          <form onSubmit={handleSaveType} className="bg-white rounded-2xl shadow-xl w-full max-w-md p-4 sm:p-6 space-y-4">
             <div className="flex justify-between items-center">
               <h3 className="text-lg font-bold text-gray-900">{typeForm.id ? 'Editar tipo de patrocínio' : 'Novo tipo de patrocínio'}</h3>
               <button type="button" onClick={() => setTypeForm(null)} className="text-gray-400 hover:text-gray-600"><X className="w-5 h-5" /></button>
@@ -969,7 +969,7 @@ export const MarketingPage: React.FC<MarketingPageProps> = ({ currentUser }) => 
               <button type="submit" className="px-6 py-2 bg-primary-600 text-white font-bold rounded-lg hover:bg-primary-700">Salvar</button>
             </div>
           </form>
-        </div>
+        </div></div>
       )}
 
       {nearbyOpen && (
@@ -982,8 +982,8 @@ export const MarketingPage: React.FC<MarketingPageProps> = ({ currentUser }) => 
 
       {/* Cadastro / edição */}
       {formOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl shadow-xl w-full max-w-3xl p-6 my-8">
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/50 backdrop-blur-sm"><div className="flex min-h-full items-center justify-center p-2 sm:p-4">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-3xl p-4 sm:p-6">
             <div className="flex justify-between items-center mb-5 border-b pb-3">
               <h3 className="text-lg font-bold text-gray-900">{editingId ? 'Editar contato' : 'Novo contato'}</h3>
               <button onClick={() => setFormOpen(false)} className="text-gray-400 hover:text-gray-600"><X className="w-5 h-5" /></button>
@@ -1085,13 +1085,13 @@ export const MarketingPage: React.FC<MarketingPageProps> = ({ currentUser }) => 
               </div>
             </form>
           </div>
-        </div>
+        </div></div>
       )}
 
       {/* Escrever mensagem */}
       {composeOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-          <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg p-6">
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/50 backdrop-blur-sm"><div className="flex min-h-full items-center justify-center p-2 sm:p-4">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg p-4 sm:p-6">
             <div className="flex justify-between items-center mb-4">
               <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2"><MessageCircle className="w-5 h-5 text-green-600" /> Enviar WhatsApp</h3>
               <button onClick={() => setComposeOpen(false)} className="text-gray-400 hover:text-gray-600"><X className="w-5 h-5" /></button>
@@ -1104,13 +1104,13 @@ export const MarketingPage: React.FC<MarketingPageProps> = ({ currentUser }) => 
               <button onClick={startQueue} disabled={!composeMessage.trim() || queueRunning} className="px-6 py-2 bg-green-600 text-white font-bold rounded-lg hover:bg-green-700 disabled:opacity-50">Enviar</button>
             </div>
           </div>
-        </div>
+        </div></div>
       )}
 
       {/* Fila de envio com contagem (igual à convocação) */}
       {queueOpen && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-          <div className="bg-white rounded-2xl shadow-xl w-full max-w-md p-6 border-t-4 border-green-500">
+        <div className="fixed inset-0 z-[60] overflow-y-auto bg-black/70 backdrop-blur-sm"><div className="flex min-h-full items-center justify-center p-2 sm:p-4">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-md p-4 sm:p-6 border-t-4 border-green-500">
             <div className="flex justify-between items-center mb-4">
               <h3 className="text-lg font-black flex items-center gap-2 text-gray-800 uppercase tracking-tighter"><Megaphone className="w-5 h-5 text-green-600" /> Disparos WhatsApp</h3>
               {!queueRunning && <button onClick={() => setQueueOpen(false)}><X className="text-gray-400" /></button>}
@@ -1136,7 +1136,7 @@ export const MarketingPage: React.FC<MarketingPageProps> = ({ currentUser }) => 
               <button onClick={() => { setQueueRunning(false); setQueueOpen(false); setSelectedIds(new Set()); }} className="flex-1 px-4 py-2 bg-gray-100 text-gray-600 rounded-xl text-sm font-bold hover:bg-gray-200">FECHAR</button>
             </div>
           </div>
-        </div>
+        </div></div>
       )}
     </div>
   );
