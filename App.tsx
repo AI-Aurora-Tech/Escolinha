@@ -377,6 +377,9 @@ const AppContent: React.FC = () => {
             awayScore: a.away_score,
             scorers: a.scorers || [],
             walkover: a.walkover || undefined,
+            trainingPlan: a.training_plan || undefined,
+            trainingRatings: a.training_ratings || undefined,
+            finishedAt: a.finished_at || undefined,
             groupId: a.group_id,
             participants: a.participants || [],
             date: a.date,
@@ -984,6 +987,8 @@ const AppContent: React.FC = () => {
           scorers: a.scorers || [], 
           // A coluna walkover só é enviada quando usada (funciona antes de rodar add_walkover.sql).
           ...(a.walkover ? { walkover: a.walkover } : {}),
+          // Plano do treino: só enviado quando preenchido (funciona antes de rodar add_training_fields.sql).
+          ...(a.trainingPlan ? { training_plan: a.trainingPlan } : {}),
           group_id: safeId(a.groupId), 
           participants: a.participants || [], 
           date: a.date, 
@@ -1006,6 +1011,8 @@ const AppContent: React.FC = () => {
         console.error("Error creating activity:", error);
         alert(/walkover/i.test(error.message)
           ? 'Para salvar resultado por W.O., execute uma vez o arquivo add_walkover.sql no SQL Editor do Supabase.'
+          : /training_plan|training_ratings|finished_at/i.test(error.message)
+          ? 'Para salvar o plano do treino, execute uma vez o arquivo add_training_fields.sql no SQL Editor do Supabase.'
           : `Erro ao criar atividade: ${error.message}`);
         return;
       }
@@ -1026,6 +1033,9 @@ const AppContent: React.FC = () => {
           awayScore: newActivityData.away_score,
           scorers: newActivityData.scorers || [],
           walkover: newActivityData.walkover || undefined,
+          trainingPlan: newActivityData.training_plan || undefined,
+          trainingRatings: newActivityData.training_ratings || undefined,
+          finishedAt: newActivityData.finished_at || undefined,
           groupId: newActivityData.group_id,
           participants: newActivityData.participants || [],
           date: newActivityData.date,
@@ -1055,12 +1065,18 @@ const AppContent: React.FC = () => {
           fee_payments: a.feePayments, lineup: (a.type === 'TRAINING' || a.type === 'MONTHLY_EVALUATION') ? a.evaluations : a.lineup, description: a.description,
           // W.O.: só envia a coluna quando é usada ou precisa ser limpa (funciona antes de rodar add_walkover.sql).
           ...(a.walkover || originalActivity?.walkover ? { walkover: a.walkover || null } : {}),
+          // Campos do treino: só enviados quando usados (funciona antes de rodar add_training_fields.sql).
+          ...(a.trainingPlan || originalActivity?.trainingPlan ? { training_plan: a.trainingPlan || null } : {}),
+          ...(a.trainingRatings || originalActivity?.trainingRatings ? { training_ratings: a.trainingRatings || null } : {}),
+          ...(a.finishedAt || originalActivity?.finishedAt ? { finished_at: a.finishedAt || null } : {}),
       };
       const { error: updateError } = await supabase.from('activities').update(payload).eq('id', a.id);
       if (updateError) {
           console.error('Error updating activity:', updateError);
           alert(/walkover/i.test(updateError.message)
               ? 'Para salvar resultado por W.O., execute uma vez o arquivo add_walkover.sql no SQL Editor do Supabase.'
+              : /training_plan|training_ratings|finished_at/i.test(updateError.message)
+              ? 'Para salvar o plano e as notas do treino, execute uma vez o arquivo add_training_fields.sql no SQL Editor do Supabase.'
               : `Erro ao salvar atividade: ${updateError.message}`);
           return;
       }
