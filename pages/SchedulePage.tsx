@@ -1215,8 +1215,8 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
             activity={act}
             athletes={getAttendeesList(act)}
             onClose={() => setTrainingFinishId(null)}
-            onSave={async ({ attendance, trainingRatings, finishedAt }) => {
-              await onUpdateActivity({ ...act, attendance, trainingRatings, finishedAt });
+            onSave={async ({ attendance, trainingRatings, trainingItemRatings, finishedAt }) => {
+              await onUpdateActivity({ ...act, attendance, trainingRatings, trainingItemRatings, finishedAt });
               setTrainingFinishId(null);
             }}
           />

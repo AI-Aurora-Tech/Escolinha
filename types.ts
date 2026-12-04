@@ -166,7 +166,8 @@ export interface Activity {
   scorers?: string[]; // id do atleta que marcou cada gol, ou OWN_GOAL_ID (gol contra do adversário)
   walkover?: 'WIN' | 'LOSS';
   trainingPlan?: string;                     // treino: o que será realizado
-  trainingRatings?: Record<string, number>;  // treino encerrado: nota de 1 a 5 por aluno presente
+  trainingRatings?: Record<string, number>;  // treino encerrado: nota de 1 a 5 por aluno presente (média dos itens, se houver)
+  trainingItemRatings?: Record<string, number[]>; // treino com plano em etapas: nota de cada etapa por aluno (0 = sem nota)
   finishedAt?: string;                       // treino encerrado em (ISO) // resultado por W.O. (3 x 0 a favor ou 0 x 3 contra), sem artilheiros
   groupId?: string; 
   participants?: string[]; 

@@ -1,6 +1,7 @@
 
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { Student, Group, Plan, Transaction, TransactionType, PaymentStatus, PaymentMethod, Activity, User, UserRole, Occurrence } from '../types';
+import { parsePlan } from '../components/TrainingPlan';
 import { Search, Plus, Phone, User as UserIcon, Edit, Camera, X, CheckSquare, Square, FileSpreadsheet, FileText, Filter, HeartPulse, ShieldCheck, MessageCircle, MapPin, Loader2, Printer, Wallet, QrCode, CheckCircle, Clock, Link as LinkIcon, History, XCircle, Download, Calculator, AlertTriangle, FileWarning, FolderCheck, Upload, RefreshCw, Copy, Send, Lock, PlusCircle, Calendar, CalendarCheck, Ban, Zap, Play, Pause, Ticket, Trophy, Medal, ChevronDown, Layers, Settings2, Banknote as CashIcon, Share2, MessageSquareWarning, Target, Star } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
@@ -1983,7 +1984,20 @@ Equipe Garotos do Martinica 🏆`;
                             const yearGames = ratedGames.filter(a => new Date(a.date).getFullYear() === currentYear);
                             const trainingAvg = avgOf(yearTrainings);
                             const gameAvg = avgOf(yearGames);
-                            const teamAvgOf = (a: Activity) => { const v = Object.values(a.trainingRatings || {}); return v.length ? v.reduce((x, y) => x + y, 0) / v.length : null; };
+                            const teamAvgOf = (a: Activity) => { const v = Object.values(a.trainingRatings || {}).filter(x => typeof x === 'number'); return v.length ? v.reduce((x, y) => x + y, 0) / v.length : null; };
+                            // Notas por item do treino (tipo de treino) no ano: média de cada tipo.
+                            const itemsOfAct = (a: Activity) => {
+                                const blocks = parsePlan(a.trainingPlan).data?.blocks || [];
+                                const mine = a.trainingItemRatings?.[editingId!] || [];
+                                return blocks.map((b, i) => ({ type: b.type, value: Number(mine[i]) || 0 })).filter(x => x.value >= 1);
+                            };
+                            const byType = new Map<string, { sum: number; n: number }>();
+                            yearTrainings.forEach(a => itemsOfAct(a).forEach(({ type, value }) => {
+                                const k = type.trim() || 'Outro';
+                                const cur = byType.get(k) || { sum: 0, n: 0 };
+                                byType.set(k, { sum: cur.sum + value, n: cur.n + 1 });
+                            }));
+                            const typeAverages = [...byType.entries()].map(([type, v]) => ({ type, avg: v.sum / v.n, n: v.n })).sort((a, b) => b.avg - a.avg);
                             const recentTrainings = ratedActivities.slice(0, 8);
                             const starRow = (v: number, size = 'w-4 h-4') => (
                                 <span className="flex items-center gap-0.5">{[1, 2, 3, 4, 5].map(i => <Star key={i} className={`${size} ${v >= i - 0.25 ? 'fill-yellow-400 text-yellow-400' : 'text-gray-300'}`} />)}</span>
@@ -2057,6 +2071,20 @@ Equipe Garotos do Martinica 🏆`;
                                             </h4>
                                             {ratedActivities.length > 0 && <span className="text-xs text-gray-400">{ratedTrainings.length} treino(s) e {ratedGames.length} jogo(s) avaliado(s) no total</span>}
                                         </div>
+                                        {typeAverages.length > 0 && (
+                                            <div className="mb-4">
+                                                <p className="text-[11px] font-black uppercase text-gray-500 mb-2">Média por tipo de treino ({currentYear})</p>
+                                                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                                                    {typeAverages.map(t => (
+                                                        <div key={t.type} className="bg-blue-50 border border-blue-100 rounded-lg px-3 py-2">
+                                                            <p className="text-[11px] font-bold text-blue-800 truncate" title={t.type}>{t.type}</p>
+                                                            <p className="flex items-center gap-1.5"><span className="text-lg font-black text-gray-900">{t.avg.toFixed(1)}</span>{starRow(t.avg, 'w-3.5 h-3.5')}</p>
+                                                            <p className="text-[10px] text-gray-400">{t.n} avaliação(ões)</p>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        )}
                                         {recentTrainings.length === 0 ? (
                                             <div className="p-8 text-center text-gray-400 bg-gray-50 rounded-2xl border-2 border-dashed border-gray-200">
                                                 <p>Nenhuma nota registrada ainda. As notas aparecem aqui quando o professor encerra o treino ou dá as notas da partida na Agenda.</p>
@@ -2071,10 +2099,13 @@ Equipe Garotos do Martinica 🏆`;
                                                             <div className="flex-1 min-w-0">
                                                                 <p className="text-sm font-bold text-gray-800 truncate"><span className={`mr-1.5 text-[10px] font-black uppercase rounded px-1.5 py-0.5 ${a.type === 'GAME' ? 'bg-yellow-100 text-yellow-800' : 'bg-blue-100 text-blue-700'}`}>{a.type === 'GAME' ? 'Jogo' : 'Treino'}</span>{a.title}{a.type === 'GAME' && a.opponent ? ` x ${a.opponent}` : ''}</p>
                                                                 <p className="text-xs text-gray-400 flex items-center gap-1"><Calendar className="w-3 h-3" /> {formatDate(a.date)}{team != null ? ` · média ${a.type === 'GAME' ? 'do time' : 'da turma'} ${team.toFixed(1)}` : ''}</p>
+                                                                {itemsOfAct(a).length > 0 && (
+                                                                    <p className="text-[11px] text-gray-500 mt-0.5">{itemsOfAct(a).map(x => `${x.type} ${x.value}★`).join(' · ')}</p>
+                                                                )}
                                                             </div>
                                                             <div className="flex items-center gap-2">
                                                                 {starRow(mine)}
-                                                                <span className="text-sm font-black text-gray-800 w-6 text-right">{mine}</span>
+                                                                <span className="text-sm font-black text-gray-800 w-8 text-right">{Number(mine).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}</span>
                                                             </div>
                                                         </div>
                                                     );

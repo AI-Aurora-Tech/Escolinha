@@ -163,6 +163,18 @@ function App() {
   );
 }
 
+// Notas dos treinos/jogos na coluna training_ratings: { id_do_aluno: nota, "__items": { id_do_aluno: [nota por etapa] } }.
+const splitRatings = (raw: any): { trainingRatings?: Record<string, number>; trainingItemRatings?: Record<string, number[]> } => {
+  if (!raw || typeof raw !== 'object') return {};
+  const { __items, ...rest } = raw;
+  return {
+    trainingRatings: Object.keys(rest).length ? rest : undefined,
+    trainingItemRatings: __items && typeof __items === 'object' ? __items : undefined,
+  };
+};
+const joinRatings = (ratings?: Record<string, number>, items?: Record<string, number[]>) =>
+  ratings || items ? { ...(ratings || {}), ...(items && Object.keys(items).length ? { __items: items } : {}) } : null;
+
 const AppContent: React.FC = () => {
   const [currentUser, setCurrentUser] = useState<User | null>(() => {
     // Restaura a sessão salva para que um refresh não derrube o usuário para a tela de login.
@@ -378,7 +390,7 @@ const AppContent: React.FC = () => {
             scorers: a.scorers || [],
             walkover: a.walkover || undefined,
             trainingPlan: a.training_plan || undefined,
-            trainingRatings: a.training_ratings || undefined,
+            ...splitRatings(a.training_ratings),
             finishedAt: a.finished_at || undefined,
             groupId: a.group_id,
             participants: a.participants || [],
@@ -1034,7 +1046,7 @@ const AppContent: React.FC = () => {
           scorers: newActivityData.scorers || [],
           walkover: newActivityData.walkover || undefined,
           trainingPlan: newActivityData.training_plan || undefined,
-          trainingRatings: newActivityData.training_ratings || undefined,
+          ...splitRatings(newActivityData.training_ratings),
           finishedAt: newActivityData.finished_at || undefined,
           groupId: newActivityData.group_id,
           participants: newActivityData.participants || [],
@@ -1067,7 +1079,7 @@ const AppContent: React.FC = () => {
           ...(a.walkover || originalActivity?.walkover ? { walkover: a.walkover || null } : {}),
           // Campos do treino: só enviados quando usados (funciona antes de rodar add_training_fields.sql).
           ...(a.trainingPlan || originalActivity?.trainingPlan ? { training_plan: a.trainingPlan || null } : {}),
-          ...(a.trainingRatings || originalActivity?.trainingRatings ? { training_ratings: a.trainingRatings || null } : {}),
+          ...(a.trainingRatings || a.trainingItemRatings || originalActivity?.trainingRatings || originalActivity?.trainingItemRatings ? { training_ratings: joinRatings(a.trainingRatings, a.trainingItemRatings) } : {}),
           ...(a.finishedAt || originalActivity?.finishedAt ? { finished_at: a.finishedAt || null } : {}),
       };
       const { error: updateError } = await supabase.from('activities').update(payload).eq('id', a.id);
