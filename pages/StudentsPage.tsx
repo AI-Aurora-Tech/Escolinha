@@ -2,6 +2,7 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { Student, Group, Plan, Transaction, TransactionType, PaymentStatus, PaymentMethod, Activity, User, UserRole, Occurrence } from '../types';
 import { parsePlan } from '../components/TrainingPlan';
+import { monthlyEvaluationsFor, monthLabel, currentMonth } from '../services/monthlyEvaluation';
 import { Search, Plus, Phone, User as UserIcon, Edit, Camera, X, CheckSquare, Square, FileSpreadsheet, FileText, Filter, HeartPulse, ShieldCheck, MessageCircle, MapPin, Loader2, Printer, Wallet, QrCode, CheckCircle, Clock, Link as LinkIcon, History, XCircle, Download, Calculator, AlertTriangle, FileWarning, FolderCheck, Upload, RefreshCw, Copy, Send, Lock, PlusCircle, Calendar, CalendarCheck, Ban, Zap, Play, Pause, Ticket, Trophy, Medal, ChevronDown, Layers, Settings2, Banknote as CashIcon, Share2, MessageSquareWarning, Target, Star } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
@@ -76,6 +77,7 @@ export const StudentsPage: React.FC<StudentsPageProps> = ({ students, groups, pl
   const categoryDropdownRef = useRef<HTMLDivElement>(null);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [showAllMonths, setShowAllMonths] = useState(false); // performance: todas as avaliações mensais
   const [activeTab, setActiveTab] = useState<'DETAILS' | 'FINANCE' | 'ATTENDANCE' | 'OCCURRENCES' | 'PERFORMANCE'>('DETAILS');
   const [editingId, setEditingId] = useState<string | null>(null);
 
@@ -2025,6 +2027,16 @@ Equipe Garotos do Martinica 🏆`;
                                                 )}
                                             </div>
                                             <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+                                                {(() => { const cur = monthlyEvaluationsFor(activities, editingId!).find(m => m.month === currentMonth()); return cur ? (
+                                                    <div className="bg-white/20 p-3 rounded-lg border border-white/40 shadow-sm flex flex-col items-center justify-center backdrop-blur-sm">
+                                                        <span className="text-[10px] font-bold text-white uppercase mb-1 text-center">Avaliação do mês</span>
+                                                        <div className="flex items-center gap-1">
+                                                            <span className="text-xl font-black text-white">{cur.overall.toFixed(1)}</span>
+                                                            <span className="text-xs text-purple-200">/5</span>
+                                                        </div>
+                                                        <span className="text-[10px] text-purple-100 mt-0.5">{monthLabel(cur.month)}</span>
+                                                    </div>
+                                                ) : null; })()}
                                                 {trainingAvg != null && (
                                                     <div className="bg-yellow-400/20 p-3 rounded-lg border border-yellow-300/40 shadow-sm flex flex-col items-center justify-center backdrop-blur-sm">
                                                         <span className="text-[10px] font-bold text-yellow-100 uppercase mb-1 text-center">Nota nos treinos</span>
@@ -2113,60 +2125,90 @@ Equipe Garotos do Martinica 🏆`;
                                             </div>
                                         )}
                                     </div>
-                                    <div className="bg-white p-6 rounded-xl border shadow-sm">
-                                        <div className="flex justify-between items-center mb-6">
-                                            <h4 className="font-bold text-gray-700 flex items-center gap-2">
-                                                <Star className="w-5 h-5 text-purple-600" /> Últimas Avaliações
-                                            </h4>
-                                            {!isGuardian && (
-                                                <button 
-                                                    onClick={(e) => handleOpenEvaluateModal(e, editingId!)}
-                                                    className="px-4 py-2 bg-purple-600 text-white rounded-lg text-sm font-bold hover:bg-purple-700 transition-colors flex items-center gap-2"
-                                                >
-                                                    <Star className="w-4 h-4" /> Nova Avaliação
-                                                </button>
-                                            )}
-                                        </div>
-                                        <div className="space-y-4">
-                                            {lastTwoActivities.map(activity => {
-                                                const evalData = activity.evaluations?.find(e => e.studentId === editingId);
-                                                if (!evalData) return null;
-                                                
-                                                return (
-                                                    <div key={activity.id} className="bg-gray-50 p-4 rounded-xl border border-gray-100">
-                                                        <div className="flex justify-between items-center mb-4 pb-3 border-b border-gray-200">
-                                                            <div className="font-bold text-gray-800">{activity.title}</div>
-                                                            <div className="text-xs text-gray-500 font-medium flex items-center gap-1"><Calendar className="w-3 h-3" /> {formatDate(activity.date)}</div>
-                                                        </div>
-                                                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
-                                                            {[
-                                                                { key: 'habilidade', label: 'Habilidade' },
-                                                                { key: 'tomadaDecisao', label: 'Tomada de Decisão' },
-                                                                { key: 'coordenacaoMovimentacao', label: 'Coordenação' },
-                                                                { key: 'comportamento', label: 'Comportamento' },
-                                                                { key: 'disciplina', label: 'Disciplina' },
-                                                                { key: 'comprometimento', label: 'Comprometimento' }
-                                                            ].map(criterion => (
-                                                                <div key={criterion.key} className="bg-white p-3 rounded-lg border border-gray-100 shadow-sm flex flex-col items-center justify-center">
-                                                                    <span className="text-[10px] font-bold text-gray-400 uppercase mb-1 text-center">{criterion.label}</span>
-                                                                    <div className="flex items-center gap-1">
-                                                                        <span className="text-lg font-black text-purple-600">{(evalData as any)[criterion.key]}</span>
-                                                                        <span className="text-xs text-gray-300">/5</span>
+                                    {(() => {
+                                        // Avaliação mensal automática: média das notas de treinos e jogos de cada mês.
+                                        const months = monthlyEvaluationsFor(activities, editingId!);
+                                        const thisMonth = currentMonth();
+                                        const shown = showAllMonths ? months : months.slice(0, 6);
+                                        return (
+                                            <div className="bg-white p-6 rounded-xl border shadow-sm">
+                                                <div className="flex flex-wrap justify-between items-center gap-2 mb-4">
+                                                    <h4 className="font-bold text-gray-700 flex items-center gap-2">
+                                                        <Star className="w-5 h-5 text-purple-600" /> Avaliação mensal
+                                                    </h4>
+                                                    <span className="text-[11px] text-gray-400">Automática: média das notas dos treinos e jogos do mês</span>
+                                                </div>
+                                                {months.length === 0 ? (
+                                                    <div className="p-10 text-center text-gray-400 bg-gray-50 rounded-2xl border-2 border-dashed border-gray-200">
+                                                        <Star className="w-10 h-10 mx-auto mb-2 opacity-20" />
+                                                        <p>A avaliação mensal aparece aqui assim que o aluno receber notas nos treinos ou jogos do mês.</p>
+                                                    </div>
+                                                ) : (
+                                                    <div className="space-y-3">
+                                                        {shown.map(m => (
+                                                            <div key={m.month} className={`p-4 rounded-xl border ${m.month === thisMonth ? 'bg-purple-50 border-purple-200' : 'bg-gray-50 border-gray-100'}`}>
+                                                                <div className="flex flex-wrap items-center justify-between gap-3">
+                                                                    <div>
+                                                                        <p className="font-bold text-gray-800 flex items-center gap-2">{monthLabel(m.month)}{m.month === thisMonth && <span className="text-[10px] font-black uppercase bg-purple-600 text-white rounded px-1.5 py-0.5">mês atual · parcial</span>}</p>
+                                                                        <p className="text-xs text-gray-500">{m.count} atividade(s) avaliada(s)</p>
+                                                                    </div>
+                                                                    <div className="flex items-center gap-2">
+                                                                        <span className="text-3xl font-black text-purple-700">{m.overall.toFixed(1)}</span>
+                                                                        <div className="flex flex-col"><span className="text-[10px] font-bold uppercase text-gray-400">nota do mês</span>{starRow(m.overall)}</div>
                                                                     </div>
                                                                 </div>
-                                                            ))}
-                                                        </div>
+                                                                <div className="grid grid-cols-2 gap-2 mt-3">
+                                                                    <div className="bg-white rounded-lg border border-gray-100 p-2 text-center">
+                                                                        <p className="text-[10px] font-bold uppercase text-gray-400">Treinos</p>
+                                                                        <p className="text-lg font-black text-gray-800">{m.trainAvg != null ? m.trainAvg.toFixed(1) : '—'}</p>
+                                                                        <p className="text-[10px] text-gray-400">{m.trainCount} treino(s)</p>
+                                                                    </div>
+                                                                    <div className="bg-white rounded-lg border border-gray-100 p-2 text-center">
+                                                                        <p className="text-[10px] font-bold uppercase text-gray-400">Jogos</p>
+                                                                        <p className="text-lg font-black text-gray-800">{m.gameAvg != null ? m.gameAvg.toFixed(1) : '—'}</p>
+                                                                        <p className="text-[10px] text-gray-400">{m.gameCount} jogo(s)</p>
+                                                                    </div>
+                                                                </div>
+                                                                {m.byType.length > 0 && (
+                                                                    <div className="flex flex-wrap gap-1.5 mt-3">
+                                                                        {m.byType.map(t => (
+                                                                            <span key={t.type} className="text-[11px] bg-white border border-blue-100 text-blue-800 rounded-full px-2 py-0.5"><strong>{t.type}</strong> {t.avg.toFixed(1)}★</span>
+                                                                        ))}
+                                                                    </div>
+                                                                )}
+                                                            </div>
+                                                        ))}
+                                                        {months.length > 6 && (
+                                                            <button type="button" onClick={() => setShowAllMonths(v => !v)} className="w-full py-2 rounded-lg border border-dashed text-xs font-bold text-purple-700 hover:bg-purple-50">
+                                                                {showAllMonths ? 'Mostrar só os 6 últimos meses' : `Ver todos os meses (${months.length})`}
+                                                            </button>
+                                                        )}
                                                     </div>
-                                                );
-                                            })}
-                                            {!hasAnyEvaluations && (
-                                                <div className="p-12 text-center text-gray-400 bg-gray-50 rounded-2xl border-2 border-dashed border-gray-200">
-                                                    <Star className="w-12 h-12 mx-auto mb-2 opacity-20" />
-                                                    <p>Nenhuma avaliação mensal registrada.</p>
-                                                </div>
-                                            )}
-                                        </div>
-                                    </div>
+                                                )}
+                                                {hasAnyEvaluations && (
+                                                    <details className="mt-4">
+                                                        <summary className="text-xs font-bold text-gray-500 cursor-pointer">Avaliações manuais anteriores ({allStudentActivities.length})</summary>
+                                                        <div className="space-y-3 mt-3">
+                                                            {lastTwoActivities.map(activity => {
+                                                                const evalData = activity.evaluations?.find(e => e.studentId === editingId);
+                                                                if (!evalData) return null;
+                                                                return (
+                                                                    <div key={activity.id} className="bg-gray-50 p-3 rounded-xl border border-gray-100">
+                                                                        <div className="flex justify-between items-center mb-2 text-sm"><span className="font-bold text-gray-700">{activity.title}</span><span className="text-xs text-gray-400">{formatDate(activity.date)}</span></div>
+                                                                        <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                                                                            {[['habilidade', 'Habilidade'], ['tomadaDecisao', 'Decisão'], ['coordenacaoMovimentacao', 'Coordenação'], ['comportamento', 'Comportamento'], ['disciplina', 'Disciplina'], ['comprometimento', 'Compromisso']].map(([k, l]) => (
+                                                                                <div key={k} className="bg-white rounded-lg border border-gray-100 p-1.5 text-center"><p className="text-[9px] font-bold uppercase text-gray-400">{l}</p><p className="text-sm font-black text-purple-600">{(evalData as any)[k]}</p></div>
+                                                                            ))}
+                                                                        </div>
+                                                                    </div>
+                                                                );
+                                                            })}
+                                                        </div>
+                                                    </details>
+                                                )}
+                                            </div>
+                                        );
+                                    })()}
                                 </>
                             );
                         })()}
