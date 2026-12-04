@@ -43,6 +43,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
   const [showAddModal, setShowAddModal] = useState(false);
   const [showFinishModal, setShowFinishModal] = useState(false);
   const [trainingFinishId, setTrainingFinishId] = useState<string | null>(null); // treino sendo encerrado
+  const [gameRatingId, setGameRatingId] = useState<string | null>(null);         // jogo recebendo notas dos jogadores
   const [showLineupModal, setShowLineupModal] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -789,7 +790,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
                     const noResponseCount = attendeesCount - confirmedCount - declinedCount;
                     const isTraining = a.type !== 'GAME';
                     const isFinished = (a.type === 'GAME' && typeof a.homeScore === 'number' && typeof a.awayScore === 'number') || (isTraining && !!a.finishedAt);
-                    const tScore = isTraining ? trainingScore(a.trainingRatings) : null;
+                    const tScore = trainingScore(a.trainingRatings);
 
                     return (
                       <div key={a.id} className={`bg-white p-5 rounded-xl border transition-all cursor-pointer ${selectedActivityId === a.id ? 'border-primary-500 ring-1 ring-primary-500 shadow-md' : 'border-gray-100 hover:border-primary-200'}`} onClick={() => setSelectedActivityId(a.id)}>
@@ -804,6 +805,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
                                 {a.type === 'GAME' && isFinished && (<div className="mt-3 p-3 bg-yellow-50 rounded-lg border border-yellow-100">
                                     <div className="font-bold text-sm mb-2 text-gray-600 uppercase tracking-tight">{a.opponent || 'Adversário não informado'}{a.walkover && <span className="ml-2 bg-gray-800 text-white text-[10px] px-1.5 py-0.5 rounded font-black normal-case">{a.walkover === 'WIN' ? 'Vitória por W.O.' : 'Derrota por W.O.'}</span>}</div>
                                     <div className="flex items-center gap-4"><div className="text-center"><span className="text-[10px] text-gray-400 block font-bold">GAROTOS</span><span className="text-2xl font-black text-primary-600">{a.homeScore}</span></div><span className="text-gray-300 font-bold text-lg">X</span><div className="text-center"><span className="text-[10px] text-gray-400 block font-bold">VISITANTE</span><span className="text-2xl font-black text-gray-700">{a.awayScore}</span></div></div>
+                                    {tScore && (<div className="mt-2 pt-2 border-t border-yellow-200 flex flex-wrap items-center gap-2"><span className="text-[10px] font-black text-yellow-800 uppercase">Nota geral da partida</span><span className="text-lg font-black text-gray-900">{tScore.avg.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}</span><Stars value={Math.round(tScore.avg)} size="w-4 h-4" /><span className="text-xs text-gray-500">{tScore.count} jogador(es) avaliado(s)</span></div>)}
                                 </div>)}
                                 {isTraining && (a.trainingPlan || a.finishedAt) && (
                                   <div className="mt-3 p-3 bg-blue-50 rounded-lg border border-blue-100 text-sm">
@@ -855,6 +857,11 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
                                     {isTraining && (
                                       <button onClick={(e) => { e.stopPropagation(); setTrainingFinishId(a.id); }} className="p-1.5 text-orange-600 hover:bg-orange-50 rounded-lg transition-colors" title={a.finishedAt ? 'Notas do treino' : 'Encerrar treino (dar notas)'}>
                                         <Flag className="w-4 h-4" />
+                                      </button>
+                                    )}
+                                    {a.type === 'GAME' && (
+                                      <button onClick={(e) => { e.stopPropagation(); setGameRatingId(a.id); }} className="p-1.5 text-yellow-500 hover:bg-yellow-50 rounded-lg transition-colors" title="Notas dos jogadores (1 a 5 estrelas)">
+                                        <Star className={`w-4 h-4 ${a.trainingRatings && Object.keys(a.trainingRatings).length ? 'fill-yellow-400' : ''}`} />
                                       </button>
                                     )}
                                     {a.type === 'GAME' && (
@@ -1169,6 +1176,23 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
             onSave={async ({ attendance, trainingRatings, finishedAt }) => {
               await onUpdateActivity({ ...act, attendance, trainingRatings, finishedAt });
               setTrainingFinishId(null);
+            }}
+          />
+        );
+      })()}
+
+      {gameRatingId && (() => {
+        const act = activities.find(x => x.id === gameRatingId);
+        if (!act) return null;
+        return (
+          <TrainingFinishModal
+            mode="GAME"
+            activity={act}
+            athletes={getAttendeesList(act)}
+            onClose={() => setGameRatingId(null)}
+            onSave={async ({ trainingRatings }) => {
+              await onUpdateActivity({ ...act, trainingRatings });
+              setGameRatingId(null);
             }}
           />
         );
