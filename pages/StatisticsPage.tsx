@@ -3,7 +3,7 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContaine
 import {
   Search, X, BarChart3, ExternalLink, CalendarCheck, Trophy, Star, Wallet, AlertTriangle, User as UserIcon, FileText, Phone, MapPin, CheckCircle2, XCircle, Shield,
 } from 'lucide-react';
-import { Student, Group, Plan, Transaction, Activity, Occurrence, User, UserRole, PaymentStatus, TransactionType } from '../types';
+import { Student, Group, Plan, Transaction, Activity, Occurrence, User, UserRole, PaymentStatus, TransactionType, OWN_GOAL_ID } from '../types';
 
 interface Props {
   students: Student[];
@@ -189,6 +189,7 @@ const GeneralStats: React.FC<GeneralProps> = ({ students, groups, transactions, 
     const goalsFor = played.reduce((n, x) => n + (x.homeScore || 0), 0);
     const goalsAgainst = played.reduce((n, x) => n + (x.awayScore || 0), 0);
     const cleanSheets = played.filter(x => x.awayScore === 0).length;
+    const ownGoals = played.reduce((n, x) => n + (x.scorers || []).filter(id => id === OWN_GOAL_ID).length, 0); // gols contra do adversário
     const points = wins * 3 + draws;
     const efficiency = played.length ? Math.round((points / (played.length * 3)) * 100) : null;
 
@@ -253,22 +254,20 @@ const GeneralStats: React.FC<GeneralProps> = ({ students, groups, transactions, 
     const leavers = scope.filter(s => !s.active && s.inactivationDate && inPeriod(s.inactivationDate)).length;
     const medicalExpired = active.filter(s => s.medicalCertificateExpiry && s.medicalCertificateExpiry.slice(0, 10) < today).length;
 
-    // Financeiro (administradores): recebido no período e pendências vencidas.
+    // Financeiro (administradores): recebido no período.
     const scopeIds = new Set(scope.map(s => s.id));
     const income = transactions.filter(t => t.type === TransactionType.INCOME && t.status !== PaymentStatus.CANCELLED && (!groupId || (t.studentId && scopeIds.has(t.studentId))));
     const received = income.filter(t => t.status === PaymentStatus.PAID && inPeriod((t.paymentDate || t.date)));
-    const overdue = income.filter(t => t.status !== PaymentStatus.PAID && (t.status === PaymentStatus.LATE || t.date.slice(0, 10) < today));
     const sum = (l: Transaction[]) => l.reduce((n, t) => n + (Number(t.amount) || 0), 0);
-    const debtors = new Set(overdue.map(t => t.studentId).filter(Boolean)).size;
 
     return {
       from, to, trainings: trainings.length, games: games.length, played: played.length,
-      trainRate, gameRate, wins, draws, losses, goalsFor, goalsAgainst, cleanSheets, efficiency,
+      trainRate, gameRate, wins, draws, losses, goalsFor, goalsAgainst, cleanSheets, ownGoals, efficiency,
       scorers, mostPresent, leastPresent, monthly, perGroup, gamesList: games,
       evals: evals.length, evalAvg, evalOverall,
       activeCount: active.length, competitive: active.filter(s => s.competitive).length, inactiveCount: scope.length - active.length, newcomers, leavers, medicalExpired,
       occurrences: occurrences.filter(o => inPeriod(o.date) && (!groupId || scopeIds.has(o.studentId))).length,
-      received: sum(received), overdue: sum(overdue), overdueCount: overdue.length, debtors,
+      received: sum(received),
     };
   }, [students, groups, transactions, activities, occurrences, period, groupId]);
 
@@ -304,7 +303,7 @@ const GeneralStats: React.FC<GeneralProps> = ({ students, groups, transactions, 
         <Kpi label="Empates" value={g.draws} />
         <Kpi label="Derrotas" value={g.losses} tone={g.losses ? 'bad' : 'default'} />
         <Kpi label="Aproveitamento" value={g.efficiency == null ? '—' : `${g.efficiency}%`} sub="pontos ganhos" tone={g.efficiency == null ? 'default' : g.efficiency >= 60 ? 'good' : g.efficiency >= 40 ? 'warn' : 'bad'} />
-        <Kpi label="Gols a favor" value={g.goalsFor} sub={g.played ? `${n1(g.goalsFor / g.played)} por jogo` : undefined} />
+        <Kpi label="Gols a favor" value={g.goalsFor} sub={g.played ? `${n1(g.goalsFor / g.played)} por jogo${g.ownGoals ? ` · ${g.ownGoals} gol(s) contra do adversário` : ''}` : undefined} />
         <Kpi label="Gols contra" value={g.goalsAgainst} sub={g.played ? `${n1(g.goalsAgainst / g.played)} por jogo` : undefined} />
         <Kpi label="Saldo de gols" value={g.goalsFor - g.goalsAgainst > 0 ? `+${g.goalsFor - g.goalsAgainst}` : g.goalsFor - g.goalsAgainst} sub={`${g.cleanSheets} jogo(s) sem sofrer gol`} tone={g.goalsFor - g.goalsAgainst > 0 ? 'good' : g.goalsFor - g.goalsAgainst < 0 ? 'bad' : 'default'} />
       </div>
@@ -316,9 +315,7 @@ const GeneralStats: React.FC<GeneralProps> = ({ students, groups, transactions, 
         <Kpi label="Atletas ativos" value={g.activeCount} sub={`${g.competitive} competitivo(s) · ${g.inactiveCount} inativo(s)`} />
         <Kpi label="Entradas / saídas" value={`${g.newcomers} / ${g.leavers}`} sub="matrículas e inativações no período" />
         <Kpi label="Nota média" value={g.evalOverall == null ? '—' : n1(g.evalOverall)} sub={g.evals ? `de 5 · ${g.evals} avaliação(ões)` : 'sem avaliações'} />
-        {isAdmin
-          ? <Kpi label="Pendência vencida" value={money(g.overdue)} sub={g.overdueCount ? `${g.debtors} aluno(s) · ${g.overdueCount} cobrança(s)` : 'nenhuma pendência vencida'} tone={g.overdueCount ? 'bad' : 'good'} />
-          : <Kpi label="Atestados vencidos" value={g.medicalExpired} sub="atletas ativos" tone={g.medicalExpired ? 'warn' : 'good'} />}
+        <Kpi label="Atestados vencidos" value={g.medicalExpired} sub="atletas ativos" tone={g.medicalExpired ? 'warn' : 'good'} />
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
@@ -431,7 +428,7 @@ const GeneralStats: React.FC<GeneralProps> = ({ students, groups, transactions, 
                         <td className="py-2 pr-2 text-gray-500 whitespace-nowrap">{formatDate(x.date)}</td>
                         <td className="py-2 pr-2 text-gray-800">{x.title}{x.opponent ? <span className="text-gray-400"> · x {x.opponent}</span> : ''}</td>
                         <td className="py-2 pr-2 text-gray-500">{groups.find(gr => gr.id === x.groupId)?.name || <span className="text-gray-300">—</span>}</td>
-                        <td className="py-2 pr-2 text-center whitespace-nowrap">{has ? <><span className="font-bold">{x.homeScore} x {x.awayScore}</span> <span className={`ml-1 text-[10px] font-black rounded px-1 ${res === 'V' ? 'bg-green-100 text-green-700' : res === 'E' ? 'bg-gray-100 text-gray-600' : 'bg-red-100 text-red-700'}`}>{res}</span></> : <span className="text-gray-300">—</span>}</td>
+                        <td className="py-2 pr-2 text-center whitespace-nowrap">{has ? <><span className="font-bold">{x.homeScore} x {x.awayScore}</span>{x.walkover && <span className="ml-1 text-[10px] font-black rounded px-1 bg-gray-800 text-white" title="Resultado por W.O.">WO</span>} <span className={`ml-1 text-[10px] font-black rounded px-1 ${res === 'V' ? 'bg-green-100 text-green-700' : res === 'E' ? 'bg-gray-100 text-gray-600' : 'bg-red-100 text-red-700'}`}>{res}</span></> : <span className="text-gray-300">—</span>}</td>
                         <td className="py-2 text-center text-gray-600">{(x.attendance || []).length}</td>
                       </tr>
                     );
@@ -466,7 +463,6 @@ const GeneralStats: React.FC<GeneralProps> = ({ students, groups, transactions, 
             <Info label="Ocorrências" value={String(g.occurrences)} />
             <Info label="Atestados vencidos" value={<span className={g.medicalExpired ? 'text-amber-600 font-bold' : ''}>{g.medicalExpired} atleta(s) ativo(s)</span>} />
             {isAdmin && <Info label="Recebido no período" value={<span className="text-green-700 font-bold">{money(g.received)}</span>} />}
-            {isAdmin && <Info label="Pendência vencida" value={<span className={g.overdueCount ? 'text-red-600 font-bold' : ''}>{money(g.overdue)}</span>} />}
           </div>
         </Card>
       </div>
@@ -780,7 +776,7 @@ export const StatisticsPage: React.FC<Props> = ({ students, groups, plans, trans
                         <tr key={g.id}>
                           <td className="py-2 pr-2 text-gray-500 whitespace-nowrap">{formatDate(g.date)}</td>
                           <td className="py-2 pr-2 text-gray-800">{g.title}{g.opponent ? <span className="text-gray-400"> · x {g.opponent}</span> : ''}</td>
-                          <td className="py-2 pr-2 text-center whitespace-nowrap">{hasScore ? <><span className="font-bold">{g.homeScore} x {g.awayScore}</span> <span className={`ml-1 text-[10px] font-black rounded px-1 ${res === 'V' ? 'bg-green-100 text-green-700' : res === 'E' ? 'bg-gray-100 text-gray-600' : 'bg-red-100 text-red-700'}`}>{res}</span></> : <span className="text-gray-300">—</span>}</td>
+                          <td className="py-2 pr-2 text-center whitespace-nowrap">{hasScore ? <><span className="font-bold">{g.homeScore} x {g.awayScore}</span>{g.walkover && <span className="ml-1 text-[10px] font-black rounded px-1 bg-gray-800 text-white" title="Resultado por W.O.">WO</span>} <span className={`ml-1 text-[10px] font-black rounded px-1 ${res === 'V' ? 'bg-green-100 text-green-700' : res === 'E' ? 'bg-gray-100 text-gray-600' : 'bg-red-100 text-red-700'}`}>{res}</span></> : <span className="text-gray-300">—</span>}</td>
                           <td className="py-2 pr-2">{here ? <span className="text-green-600 flex items-center gap-1"><CheckCircle2 className="w-4 h-4" /> Presente</span> : <span className="text-red-500 flex items-center gap-1"><XCircle className="w-4 h-4" /> Faltou</span>}</td>
                           <td className="py-2 pr-2 text-gray-600">{role || <span className="text-gray-300">—</span>}</td>
                           <td className="py-2 text-center font-bold">{myGoals ? `⚽ ${myGoals}` : <span className="text-gray-300 font-normal">—</span>}</td>

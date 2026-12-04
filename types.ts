@@ -147,6 +147,9 @@ export interface PerformanceEvaluation {
   comprometimento: number;
 }
 
+// Gol contra marcado pelo adversário: conta no placar, mas não vai para nenhum atleta.
+export const OWN_GOAL_ID = 'OWN_GOAL';
+
 export interface Activity {
   id: string;
   title: string;
@@ -160,7 +163,8 @@ export interface Activity {
   opponent?: string; 
   homeScore?: number; 
   awayScore?: number; 
-  scorers?: string[]; 
+  scorers?: string[]; // id do atleta que marcou cada gol, ou OWN_GOAL_ID (gol contra do adversário)
+  walkover?: 'WIN' | 'LOSS'; // resultado por W.O. (3 x 0 a favor ou 0 x 3 contra), sem artilheiros
   groupId?: string; 
   participants?: string[]; 
   date: string; 
