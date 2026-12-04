@@ -218,7 +218,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({ students, transactions
                 </span>
               ) : 'Sem atividades'}
             </h3>
-            {nextActivity && <p className="text-xs text-gray-400">{formatDate(nextActivity.date)} às {nextActivity.startTime}</p>}
+            {nextActivity && <p className="text-xs text-gray-400">{formatDate(nextActivity.date)} · {nextActivity.startTime}{nextActivity.type !== 'GAME' && nextActivity.endTime ? ` às ${nextActivity.endTime}` : ''}</p>}
           </div>
           <div className="bg-indigo-50 p-3 rounded-lg flex-shrink-0">
             <CalendarCheck className="w-6 h-6 text-indigo-600" />

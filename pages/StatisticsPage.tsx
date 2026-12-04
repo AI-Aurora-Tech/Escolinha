@@ -4,6 +4,32 @@ import {
   Search, X, BarChart3, ExternalLink, CalendarCheck, Trophy, Star, Wallet, AlertTriangle, User as UserIcon, FileText, Phone, MapPin, CheckCircle2, XCircle, Shield,
 } from 'lucide-react';
 import { Student, Group, Plan, Transaction, Activity, Occurrence, User, UserRole, PaymentStatus, TransactionType, OWN_GOAL_ID } from '../types';
+import { monthlyEvaluationsFor, monthLabel, ratingOf } from '../services/monthlyEvaluation';
+import { parsePlan } from '../components/TrainingPlan';
+
+// Notas (1 a 5) de treinos e jogos: média geral, por tipo (treino/jogo) e por item do treino.
+const ratingSummary = (acts: Activity[], studentIds: string[]) => {
+  const train: number[] = [], game: number[] = [];
+  const types = new Map<string, number[]>();
+  for (const a of acts) {
+    if (a.type === 'MONTHLY_EVALUATION') continue;
+    const blocks = a.type !== 'GAME' ? (parsePlan(a.trainingPlan).data?.blocks || []) : [];
+    for (const id of studentIds) {
+      const r = ratingOf(a, id);
+      if (r == null) continue;
+      (a.type === 'GAME' ? game : train).push(r);
+      const items = a.trainingItemRatings?.[id] || [];
+      blocks.forEach((b, i) => { const v = Number(items[i]); if (v >= 1 && v <= 5) { const t = b.type.trim() || 'Outro'; types.set(t, [...(types.get(t) || []), v]); } });
+    }
+  }
+  const avg = (l: number[]) => (l.length ? l.reduce((x, y) => x + y, 0) / l.length : null);
+  const all = [...train, ...game];
+  return {
+    overall: avg(all), count: all.length,
+    trainAvg: avg(train), trainCount: train.length, gameAvg: avg(game), gameCount: game.length,
+    byType: [...types.entries()].map(([type, l]) => ({ type, avg: avg(l)!, n: l.length })).sort((x, y) => y.avg - x.avg),
+  };
+};
 
 interface Props {
   students: Student[];
@@ -270,11 +296,9 @@ const GeneralStats: React.FC<GeneralProps> = ({ students, groups, transactions, 
       };
     }).filter(r => r.athletes || r.trainings || r.games);
 
-    // Avaliações.
-    const evals = activities.filter(a => a.type === 'MONTHLY_EVALUATION' && inPeriod(a.date))
-      .flatMap(a => (a.evaluations || []).filter(e => byId.has(e.studentId) && (!groupId || (byId.get(e.studentId)!.groupIds || []).includes(groupId))));
-    const evalAvg = evals.length ? Object.fromEntries(CRITERIA.map(c => [c.key, evals.reduce((n, e) => n + ((e as any)[c.key] || 0), 0) / evals.length])) as Record<string, number> : null;
-    const evalOverall = evalAvg ? CRITERIA.reduce((n, c) => n + evalAvg[c.key], 0) / CRITERIA.length : null;
+    // Avaliação (automática): notas de treinos e jogos do período, dos atletas do filtro.
+    const scopeForRatings = students.filter(s => !groupId || (s.groupIds || []).includes(groupId)).map(s => s.id);
+    const ratings = ratingSummary(activities.filter(a => inPeriod(a.date)), scopeForRatings);
 
     // Alunos.
     const scope = students.filter(s => !groupId || (s.groupIds || []).includes(groupId));
@@ -293,7 +317,7 @@ const GeneralStats: React.FC<GeneralProps> = ({ students, groups, transactions, 
       from, to, trainings: trainings.length, games: games.length, played: played.length,
       trainRate, gameRate, wins, draws, losses, goalsFor, goalsAgainst, cleanSheets, ownGoals, efficiency,
       scorers, mostPresent, leastPresent, monthly, perGroup, gamesList: games,
-      evals: evals.length, evalAvg, evalOverall,
+      ratings,
       activeCount: active.length, competitive: active.filter(s => s.competitive).length, inactiveCount: scope.length - active.length, newcomers, leavers, medicalExpired,
       occurrences: occurrences.filter(o => inPeriod(o.date) && (!groupId || scopeIds.has(o.studentId))).length,
       received: sum(received),
@@ -358,7 +382,7 @@ const GeneralStats: React.FC<GeneralProps> = ({ students, groups, transactions, 
         <Kpi label="Frequência nos jogos" value={g.gameRate.pct == null ? '—' : `${g.gameRate.pct}%`} sub={`${g.gameRate.present} de ${g.gameRate.expected} convocações`} tone={g.gameRate.pct == null ? 'default' : g.gameRate.pct >= 75 ? 'good' : g.gameRate.pct >= 50 ? 'warn' : 'bad'} />
         <Kpi label="Atletas ativos" value={g.activeCount} sub={`${g.competitive} competitivo(s) · ${g.inactiveCount} inativo(s)`} />
         <Kpi label="Entradas / saídas" value={`${g.newcomers} / ${g.leavers}`} sub="matrículas e inativações no período" />
-        <Kpi label="Nota média" value={g.evalOverall == null ? '—' : n1(g.evalOverall)} sub={g.evals ? `de 5 · ${g.evals} avaliação(ões)` : 'sem avaliações'} />
+        <Kpi label="Nota média" value={g.ratings.overall == null ? '—' : n1(g.ratings.overall)} sub={g.ratings.count ? `de 5 · ${g.ratings.count} nota(s) de treinos e jogos` : 'sem notas no período'} />
         <Kpi label="Atestados vencidos" value={g.medicalExpired} sub="atletas ativos" tone={g.medicalExpired ? 'warn' : 'good'} />
       </div>
 
@@ -529,12 +553,21 @@ const GeneralStats: React.FC<GeneralProps> = ({ students, groups, transactions, 
       </Card>
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
-        <Card title="Avaliações (média geral)" icon={Star} right={g.evalOverall != null ? <span className="text-xs font-bold text-primary-600">média {n1(g.evalOverall)} de 5</span> : undefined}>
-          {!g.evalAvg ? <Empty text="Nenhuma avaliação mensal no período." /> : (
-            <div className="space-y-2.5">
-              {CRITERIA.map(c => (
-                <div key={c.key}><p className="text-xs font-bold text-gray-500 mb-0.5">{c.label}</p><Bar5 value={g.evalAvg![c.key]} /></div>
-              ))}
+        <Card title="Avaliação (média geral)" icon={Star} right={g.ratings.overall != null ? <span className="text-xs font-bold text-primary-600">média {n1(g.ratings.overall)} de 5</span> : undefined}>
+          {g.ratings.count === 0 ? <Empty text="Nenhuma nota de treino ou jogo no período." /> : (
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-2 text-center">
+                <div className="bg-gray-50 rounded-xl p-2"><p className="text-lg font-black text-gray-900">{g.ratings.trainAvg != null ? n1(g.ratings.trainAvg) : '—'}</p><p className="text-[11px] text-gray-500">treinos ({g.ratings.trainCount} nota(s))</p></div>
+                <div className="bg-gray-50 rounded-xl p-2"><p className="text-lg font-black text-gray-900">{g.ratings.gameAvg != null ? n1(g.ratings.gameAvg) : '—'}</p><p className="text-[11px] text-gray-500">jogos ({g.ratings.gameCount} nota(s))</p></div>
+              </div>
+              {g.ratings.byType.length > 0 && (
+                <div className="space-y-2.5">
+                  <p className="text-[11px] font-black uppercase text-gray-500">Por tipo de treino</p>
+                  {g.ratings.byType.map(t => (
+                    <div key={t.type}><p className="text-xs font-bold text-gray-500 mb-0.5">{t.type} <span className="font-normal text-gray-400">({t.n})</span></p><Bar5 value={t.avg} /></div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </Card>
@@ -640,16 +673,10 @@ export const StatisticsPage: React.FC<Props> = ({ students, groups, plans, trans
     const rsvps = activities.flatMap(a => (inPeriod(a.date) ? (a.rsvps || []).filter(r => r.studentId === student.id) : []));
     const rsvpConfirmed = rsvps.filter(r => r.status === 'CONFIRMED').length;
 
-    // Avaliações mensais.
-    const evaluations = activities
-      .filter(a => a.type === 'MONTHLY_EVALUATION' && inPeriod(a.date))
-      .map(a => ({ date: a.date, title: a.title, ev: (a.evaluations || []).find(e => e.studentId === student.id) }))
-      .filter((x): x is { date: string; title: string; ev: NonNullable<typeof x.ev> } => !!x.ev)
-      .sort((a, b) => b.date.localeCompare(a.date));
-    const avg = evaluations.length
-      ? Object.fromEntries(CRITERIA.map(c => [c.key, evaluations.reduce((n, e) => n + ((e.ev as any)[c.key] || 0), 0) / evaluations.length])) as Record<string, number>
-      : null;
-    const overall = avg ? CRITERIA.reduce((n, c) => n + avg[c.key], 0) / CRITERIA.length : null;
+    // Avaliação mensal automática: notas de treinos e jogos de cada mês do período.
+    const evaluations = monthlyEvaluationsFor(activities.filter(a => inPeriod(a.date)), student.id);
+    const ratingInfo = ratingSummary(activities.filter(a => inPeriod(a.date)), [student.id]);
+    const overall = ratingInfo.overall;
 
     // Financeiro (mensalidades e cobranças do aluno).
     const today = todayStr();
@@ -672,7 +699,7 @@ export const StatisticsPage: React.FC<Props> = ({ students, groups, plans, trans
       games: games.length, gamesPlayed: gamesPlayed.length, gamesList: games, goals,
       wins, draws, losses, starter, reserve,
       monthly, rsvps: rsvps.length, rsvpConfirmed,
-      evaluations, avg, overall,
+      evaluations, ratingInfo, overall,
       charges, paid: sum(paid), paidCount: paid.length, openTotal: sum(unpaid), openCount: unpaid.length, lateTotal: sum(late), lateCount: late.length,
       occurrences: studentOccurrences,
     };
@@ -768,7 +795,7 @@ export const StatisticsPage: React.FC<Props> = ({ students, groups, plans, trans
             <Kpi label="Gols" value={stats.goals} sub={stats.gamesPlayed ? `${(stats.goals / stats.gamesPlayed).toLocaleString('pt-BR', { maximumFractionDigits: 2 })} por jogo` : 'sem jogos'}
               onClick={stats.goals > 0 ? toggleOnlyGoals : undefined} active={onlyGoals} action={stats.goals > 0 ? (onlyGoals ? 'Filtrando jogos com gols ✕' : 'Ver jogos com gols') : undefined} />
             <Kpi label="Vitórias / Empates / Derrotas" value={`${stats.wins} / ${stats.draws} / ${stats.losses}`} sub="nos jogos em que esteve" />
-            <Kpi label="Nota média" value={stats.overall == null ? '—' : stats.overall.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} sub={stats.evaluations.length ? `de 5 · ${stats.evaluations.length} avaliação(ões)` : 'sem avaliações'} />
+            <Kpi label="Nota média" value={stats.overall == null ? '—' : stats.overall.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} sub={stats.ratingInfo.count ? `de 5 · ${stats.ratingInfo.count} nota(s) em treinos e jogos` : 'sem notas no período'} />
             {isAdmin
               // "Em aberto" considera só o que já venceu e não foi pago; mensalidades a vencer não contam.
               ? <Kpi label="Em aberto" value={money(stats.lateTotal)} sub={stats.lateCount ? `${stats.lateCount} cobrança(s) vencida(s)` : 'nenhuma pendência vencida'} tone={stats.lateCount ? 'bad' : 'good'}
@@ -804,25 +831,27 @@ export const StatisticsPage: React.FC<Props> = ({ students, groups, plans, trans
             </Card>
 
             {/* Avaliações */}
-            <Card title="Avaliações" icon={Star} right={stats.overall != null ? <span className="text-xs font-bold text-primary-600">média {stats.overall.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} de 5</span> : undefined}>
-              {!stats.avg ? <Empty text="Nenhuma avaliação mensal no período." /> : (
+            <Card title="Avaliação mensal" icon={Star} right={stats.overall != null ? <span className="text-xs font-bold text-primary-600">média {stats.overall.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} de 5</span> : <span className="text-[11px] text-gray-400">automática</span>}>
+              {stats.evaluations.length === 0 ? <Empty text="Sem notas de treinos ou jogos no período." /> : (
                 <>
-                  <div className="space-y-2.5">
-                    {CRITERIA.map(c => (
-                      <div key={c.key}>
-                        <p className="text-xs font-bold text-gray-500 mb-0.5">{c.label}</p>
-                        <Bar5 value={stats.avg![c.key]} />
-                      </div>
-                    ))}
-                  </div>
-                  <div className="mt-4 overflow-x-auto">
-                    <table className="w-full text-xs min-w-[420px]">
-                      <thead><tr className="text-left text-gray-400 uppercase"><th className="py-1.5 pr-2">Mês</th>{CRITERIA.map(c => <th key={c.key} className="py-1.5 px-1 text-center" title={c.label}>{c.short}</th>)}</tr></thead>
+                  {stats.ratingInfo.byType.length > 0 && (
+                    <div className="space-y-2.5 mb-4">
+                      <p className="text-[11px] font-black uppercase text-gray-500">Por tipo de treino</p>
+                      {stats.ratingInfo.byType.map(t => (
+                        <div key={t.type}><p className="text-xs font-bold text-gray-500 mb-0.5">{t.type} <span className="font-normal text-gray-400">({t.n})</span></p><Bar5 value={t.avg} /></div>
+                      ))}
+                    </div>
+                  )}
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm min-w-[360px]">
+                      <thead><tr className="text-left text-[11px] text-gray-400 uppercase"><th className="py-1.5 pr-2">Mês</th><th className="py-1.5 px-1 text-center">Treinos</th><th className="py-1.5 px-1 text-center">Jogos</th><th className="py-1.5 px-1 text-center">Nota do mês</th></tr></thead>
                       <tbody className="divide-y">
-                        {more.take('evals', stats.evaluations).map(e => (
-                          <tr key={e.date + e.title}>
-                            <td className="py-1.5 pr-2 text-gray-600 whitespace-nowrap">{e.title.replace('Avaliação Mensal - ', '') || formatDate(e.date)}</td>
-                            {CRITERIA.map(c => <td key={c.key} className="py-1.5 px-1 text-center font-bold text-gray-800">{(e.ev as any)[c.key] ?? '—'}</td>)}
+                        {more.take('evals', stats.evaluations).map(m => (
+                          <tr key={m.month}>
+                            <td className="py-1.5 pr-2 text-gray-600 whitespace-nowrap">{monthLabel(m.month)}</td>
+                            <td className="py-1.5 px-1 text-center">{m.trainAvg != null ? `${m.trainAvg.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} (${m.trainCount})` : '—'}</td>
+                            <td className="py-1.5 px-1 text-center">{m.gameAvg != null ? `${m.gameAvg.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} (${m.gameCount})` : '—'}</td>
+                            <td className="py-1.5 px-1 text-center font-black text-primary-700">{m.overall.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}</td>
                           </tr>
                         ))}
                       </tbody>
