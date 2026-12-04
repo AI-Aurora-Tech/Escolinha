@@ -126,6 +126,22 @@ const Bar5: React.FC<{ value: number }> = ({ value }) => (
   </div>
 );
 
+// Listas dos cards: mostram os 10 primeiros e um botão "Ver todos".
+const LIST_LIMIT = 10;
+const useShowAll = () => {
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const take = <T,>(key: string, list: T[]): T[] => (open[key] ? list : list.slice(0, LIST_LIMIT));
+  const toggle = (key: string) => setOpen(o => ({ ...o, [key]: !o[key] }));
+  const reset = () => setOpen({});
+  return { open, take, toggle, reset };
+};
+const ShowAllButton: React.FC<{ total: number; open?: boolean; onToggle: () => void }> = ({ total, open, onToggle }) =>
+  total > LIST_LIMIT ? (
+    <button type="button" onClick={onToggle} className="mt-3 w-full py-2 rounded-lg border border-dashed text-xs font-bold text-primary-600 hover:bg-primary-50">
+      {open ? `Mostrar só os ${LIST_LIMIT} primeiros` : `Ver todos (${total})`}
+    </button>
+  ) : null;
+
 const Empty: React.FC<{ text: string }> = ({ text }) => <p className="text-sm text-gray-400 py-4 text-center">{text}</p>;
 
 // ---------- Estatísticas gerais (nenhum aluno selecionado) ----------
@@ -143,7 +159,7 @@ interface GeneralProps {
 
 const GeneralStats: React.FC<GeneralProps> = ({ students, groups, transactions, activities, occurrences, period, isAdmin, onPickStudent }) => {
   const [groupId, setGroupId] = useState<string>('');            // '' = todos os grupos
-  const [showAllGames, setShowAllGames] = useState(false);
+  const more = useShowAll();
 
   const g = useMemo(() => {
     const { from, to } = periodRange(period);
@@ -205,9 +221,9 @@ const GeneralStats: React.FC<GeneralProps> = ({ students, groups, transactions, 
       const r = bump(id); r.trainExp++; if ((t.attendance || []).includes(id)) r.trainPresent++;
     }
     const rows = [...perStudent.entries()].map(([id, r]) => ({ s: byId.get(id)!, ...r, freq: pct(r.trainPresent, r.trainExp) }));
-    const scorers = rows.filter(r => r.goals > 0).sort((a, b) => b.goals - a.goals || a.games - b.games || a.s.name.localeCompare(b.s.name)).slice(0, 10);
-    const mostPresent = rows.filter(r => r.trainExp >= 3 && r.s.active).sort((a, b) => (b.freq ?? 0) - (a.freq ?? 0) || b.trainPresent - a.trainPresent).slice(0, 10);
-    const leastPresent = rows.filter(r => r.trainExp >= 3 && r.s.active && (r.freq ?? 0) < 50).sort((a, b) => (a.freq ?? 0) - (b.freq ?? 0)).slice(0, 10);
+    const scorers = rows.filter(r => r.goals > 0).sort((a, b) => b.goals - a.goals || a.games - b.games || a.s.name.localeCompare(b.s.name));
+    const mostPresent = rows.filter(r => r.trainExp >= 3 && r.s.active).sort((a, b) => (b.freq ?? 0) - (a.freq ?? 0) || b.trainPresent - a.trainPresent);
+    const leastPresent = rows.filter(r => r.trainExp >= 3 && r.s.active && (r.freq ?? 0) < 50).sort((a, b) => (a.freq ?? 0) - (b.freq ?? 0));
 
     // Frequência por mês (% treinos e % jogos).
     const months = new Map<string, { t: Activity[]; j: Activity[] }>();
@@ -272,7 +288,7 @@ const GeneralStats: React.FC<GeneralProps> = ({ students, groups, transactions, 
   }, [students, groups, transactions, activities, occurrences, period, groupId]);
 
   const n1 = (v: number) => v.toLocaleString('pt-BR', { maximumFractionDigits: 1 });
-  const games = showAllGames ? g.gamesList : g.gamesList.slice(0, 10);
+  const games = more.take('games', g.gamesList);
   const avatar = (s: Student) => s.photoUrl || `https://ui-avatars.com/api/?name=${encodeURIComponent(s.name)}&background=random`;
   const StudentCell: React.FC<{ s: Student }> = ({ s }) => (
     <button type="button" onClick={() => onPickStudent(s)} className="flex items-center gap-2 text-left hover:text-primary-600 min-w-0" title="Ver estatísticas do atleta">
@@ -342,7 +358,7 @@ const GeneralStats: React.FC<GeneralProps> = ({ students, groups, transactions, 
             <table className="w-full text-sm">
               <thead><tr className="text-left text-[11px] text-gray-400 uppercase"><th className="py-1.5 w-8">#</th><th className="py-1.5">Atleta</th><th className="py-1.5 text-center">Jogos</th><th className="py-1.5 text-center">Gols</th><th className="py-1.5 text-center hidden sm:table-cell">Média</th></tr></thead>
               <tbody className="divide-y">
-                {g.scorers.map((r, i) => (
+                {more.take('scorers', g.scorers).map((r, i) => (
                   <tr key={r.s.id}>
                     <td className="py-1.5 font-black text-gray-400">{i + 1}º</td>
                     <td className="py-1.5 max-w-0 w-full"><StudentCell s={r.s} /></td>
@@ -354,6 +370,7 @@ const GeneralStats: React.FC<GeneralProps> = ({ students, groups, transactions, 
               </tbody>
             </table>
           )}
+          <ShowAllButton total={g.scorers.length} open={more.open.scorers} onToggle={() => more.toggle('scorers')} />
         </Card>
       </div>
 
@@ -361,7 +378,7 @@ const GeneralStats: React.FC<GeneralProps> = ({ students, groups, transactions, 
         <Card title="Mais assíduos nos treinos" icon={CheckCircle2} right={<span className="text-xs text-gray-400">mín. 3 treinos</span>}>
           {g.mostPresent.length === 0 ? <Empty text="Sem treinos suficientes no período." /> : (
             <div className="divide-y">
-              {g.mostPresent.map(r => (
+              {more.take('mostPresent', g.mostPresent).map(r => (
                 <div key={r.s.id} className="py-1.5 flex items-center gap-3 text-sm">
                   <div className="flex-1 min-w-0"><StudentCell s={r.s} /></div>
                   <span className="text-xs text-gray-400 whitespace-nowrap">{r.trainPresent}/{r.trainExp}</span>
@@ -370,11 +387,12 @@ const GeneralStats: React.FC<GeneralProps> = ({ students, groups, transactions, 
               ))}
             </div>
           )}
+          <ShowAllButton total={g.mostPresent.length} open={more.open.mostPresent} onToggle={() => more.toggle('mostPresent')} />
         </Card>
         <Card title="Frequência abaixo de 50%" icon={AlertTriangle} right={<span className="text-xs text-gray-400">atletas ativos</span>}>
           {g.leastPresent.length === 0 ? <Empty text="Nenhum atleta ativo com frequência abaixo de 50%." /> : (
             <div className="divide-y">
-              {g.leastPresent.map(r => (
+              {more.take('leastPresent', g.leastPresent).map(r => (
                 <div key={r.s.id} className="py-1.5 flex items-center gap-3 text-sm">
                   <div className="flex-1 min-w-0"><StudentCell s={r.s} /></div>
                   <span className="text-xs text-gray-400 whitespace-nowrap">{r.trainPresent}/{r.trainExp}</span>
@@ -383,6 +401,7 @@ const GeneralStats: React.FC<GeneralProps> = ({ students, groups, transactions, 
               ))}
             </div>
           )}
+          <ShowAllButton total={g.leastPresent.length} open={more.open.leastPresent} onToggle={() => more.toggle('leastPresent')} />
         </Card>
       </div>
 
@@ -395,7 +414,7 @@ const GeneralStats: React.FC<GeneralProps> = ({ students, groups, transactions, 
                 <th className="py-2 px-2 text-center">Jogos</th><th className="py-2 px-2 text-center">Freq. jogos</th><th className="py-2 px-2 text-center">V / E / D</th><th className="py-2 px-2 text-center">Gols (pró x contra)</th>
               </tr></thead>
               <tbody className="divide-y">
-                {g.perGroup.map(r => (
+                {more.take('groups', g.perGroup).map(r => (
                   <tr key={r.group.id} className="hover:bg-gray-50 cursor-pointer" onClick={() => setGroupId(r.group.id)} title="Ver só este grupo">
                     <td className="py-2 pr-2 font-bold text-gray-800">{r.group.name}</td>
                     <td className="py-2 px-2 text-center">{r.athletes}</td>
@@ -410,6 +429,7 @@ const GeneralStats: React.FC<GeneralProps> = ({ students, groups, transactions, 
               </tbody>
             </table>
           </div>
+          <ShowAllButton total={g.perGroup.length} open={more.open.groups} onToggle={() => more.toggle('groups')} />
         </Card>
       )}
 
@@ -436,11 +456,7 @@ const GeneralStats: React.FC<GeneralProps> = ({ students, groups, transactions, 
                 </tbody>
               </table>
             </div>
-            {g.gamesList.length > 10 && (
-              <button type="button" onClick={() => setShowAllGames(v => !v)} className="mt-3 text-xs font-bold text-primary-600 hover:underline">
-                {showAllGames ? 'Mostrar só os 10 últimos' : `Ver todos os ${g.gamesList.length} jogos`}
-              </button>
-            )}
+            <ShowAllButton total={g.gamesList.length} open={more.open.games} onToggle={() => more.toggle('games')} />
           </>
         )}
       </Card>
@@ -480,6 +496,7 @@ export const StatisticsPage: React.FC<Props> = ({ students, groups, plans, trans
   const [showInactive, setShowInactive] = useState(false);
   const [period, setPeriod] = useState<Period>('year');
   const [onlyGoals, setOnlyGoals] = useState(false);      // jogos: só as partidas com gols do aluno
+  const more = useShowAll();
   const gamesRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
 
@@ -498,7 +515,7 @@ export const StatisticsPage: React.FC<Props> = ({ students, groups, plans, trans
 
   const student = students.find(s => s.id === selectedId) || null;
 
-  const pick = (s: Student) => { setSelectedId(s.id); setQuery(''); setOpen(false); setOnlyGoals(false); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+  const pick = (s: Student) => { setSelectedId(s.id); setQuery(''); setOpen(false); setOnlyGoals(false); more.reset(); window.scrollTo({ top: 0, behavior: 'smooth' }); };
 
   // Clique em "Gols": mostra só as partidas em que o aluno marcou (clicar de novo volta a mostrar todas).
   const toggleOnlyGoals = () => {
@@ -735,7 +752,7 @@ export const StatisticsPage: React.FC<Props> = ({ students, groups, plans, trans
                     <table className="w-full text-xs min-w-[420px]">
                       <thead><tr className="text-left text-gray-400 uppercase"><th className="py-1.5 pr-2">Mês</th>{CRITERIA.map(c => <th key={c.key} className="py-1.5 px-1 text-center" title={c.label}>{c.short}</th>)}</tr></thead>
                       <tbody className="divide-y">
-                        {stats.evaluations.map(e => (
+                        {more.take('evals', stats.evaluations).map(e => (
                           <tr key={e.date + e.title}>
                             <td className="py-1.5 pr-2 text-gray-600 whitespace-nowrap">{e.title.replace('Avaliação Mensal - ', '') || formatDate(e.date)}</td>
                             {CRITERIA.map(c => <td key={c.key} className="py-1.5 px-1 text-center font-bold text-gray-800">{(e.ev as any)[c.key] ?? '—'}</td>)}
@@ -744,6 +761,7 @@ export const StatisticsPage: React.FC<Props> = ({ students, groups, plans, trans
                       </tbody>
                     </table>
                   </div>
+                  <ShowAllButton total={stats.evaluations.length} open={more.open.evals} onToggle={() => more.toggle('evals')} />
                 </>
               )}
             </Card>
@@ -766,7 +784,7 @@ export const StatisticsPage: React.FC<Props> = ({ students, groups, plans, trans
                 <table className="w-full text-sm min-w-[640px]">
                   <thead><tr className="text-left text-[11px] text-gray-400 uppercase"><th className="py-2 pr-2">Data</th><th className="py-2 pr-2">Jogo</th><th className="py-2 pr-2 text-center">Placar</th><th className="py-2 pr-2">Presença</th><th className="py-2 pr-2">Escalação</th><th className="py-2 text-center">Gols</th></tr></thead>
                   <tbody className="divide-y">
-                    {shownGames.map(g => {
+                    {more.take('studentGames', shownGames).map(g => {
                       const here = (g.attendance || []).includes(student.id);
                       const myGoals = (g.scorers || []).filter(id => id === student.id).length;
                       const hasScore = typeof g.homeScore === 'number' && typeof g.awayScore === 'number';
@@ -785,6 +803,7 @@ export const StatisticsPage: React.FC<Props> = ({ students, groups, plans, trans
                     })}
                   </tbody>
                 </table>
+                <ShowAllButton total={shownGames.length} open={more.open.studentGames} onToggle={() => more.toggle('studentGames')} />
               </div>
             )}
           </Card>
@@ -802,8 +821,8 @@ export const StatisticsPage: React.FC<Props> = ({ students, groups, plans, trans
                   <div className="bg-red-50 rounded-xl p-2"><p className="text-base font-black text-red-700">{money(stats.lateTotal)}</p><p className="text-[11px] text-gray-500">vencido ({stats.lateCount})</p></div>
                 </div>
                 {stats.charges.length === 0 ? <Empty text="Nenhuma cobrança no período." /> : (
-                  <div className="max-h-72 overflow-y-auto divide-y">
-                    {stats.charges.map(t => {
+                  <div className="divide-y">
+                    {more.take('charges', stats.charges).map(t => {
                       const isLate = t.status !== PaymentStatus.PAID && (t.status === PaymentStatus.LATE || t.date.slice(0, 10) < todayStr());
                       return (
                         <div key={t.id} onClick={isLate && onNavigate ? openCharges : undefined} title={isLate && onNavigate ? 'Abrir as cobranças do aluno' : undefined} className={`py-2 flex items-center justify-between gap-2 text-sm ${isLate && onNavigate ? 'cursor-pointer hover:bg-gray-50 -mx-2 px-2 rounded-lg' : ''}`}>
@@ -816,18 +835,20 @@ export const StatisticsPage: React.FC<Props> = ({ students, groups, plans, trans
                     })}
                   </div>
                 )}
+                <ShowAllButton total={stats.charges.length} open={more.open.charges} onToggle={() => more.toggle('charges')} />
               </Card>
             )}
 
             {/* Ocorrências */}
             <Card title="Ocorrências" icon={AlertTriangle} right={<span className="text-xs text-gray-400">{stats.occurrences.length} no período</span>}>
               {stats.occurrences.length === 0 ? <Empty text="Nenhuma ocorrência no período." /> : (
-                <div className="max-h-72 overflow-y-auto divide-y">
-                  {stats.occurrences.map(o => (
+                <div className="divide-y">
+                  {more.take('occurrences', stats.occurrences).map(o => (
                     <div key={o.id} className="py-2 text-sm"><p className="text-xs font-bold text-gray-400">{formatDate(o.date)}</p><p className="text-gray-800 whitespace-pre-wrap">{o.description}</p></div>
                   ))}
                 </div>
               )}
+              <ShowAllButton total={stats.occurrences.length} open={more.open.occurrences} onToggle={() => more.toggle('occurrences')} />
             </Card>
           </div>
 
