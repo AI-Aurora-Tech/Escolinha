@@ -137,6 +137,15 @@ export const NearbyBusinessesModal: React.FC<Props> = ({ existingContacts, onAdd
 
   // Ao abrir: usa o endereço salvo (ou o do clube) e o último raio. A busca só começa
   // quando o usuário clicar em "Buscar empresas".
+  // Esc fecha a janela; a página de trás não rola enquanto ela está aberta.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('keydown', onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.removeEventListener('keydown', onKey); document.body.style.overflow = prev; };
+  }, [onClose]);
+
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -317,15 +326,18 @@ export const NearbyBusinessesModal: React.FC<Props> = ({ existingContacts, onAdd
   const dash = <span className="text-gray-300">—</span>;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-2 sm:p-4 overflow-y-auto">
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-6xl p-4 sm:p-6 my-4 sm:my-8">
-        <div className="flex justify-between items-start gap-3 mb-4 border-b pb-3">
-          <div>
+    // Janela com altura limitada à tela: o cabeçalho (com o X) fica sempre visível e só o
+    // conteúdo rola. 100dvh acompanha a barra do navegador no celular; 100vh é o reserva.
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-2 sm:p-4" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div role="dialog" aria-modal="true" aria-label="Empresas próximas" className="bg-white rounded-2xl shadow-xl w-full max-w-6xl flex flex-col overflow-hidden max-h-[calc(100vh-2rem)]" style={{ maxHeight: 'calc(100dvh - 2rem)' }}>
+        <div className="shrink-0 flex justify-between items-start gap-3 px-4 sm:px-6 pt-4 sm:pt-5 pb-3 border-b bg-white">
+          <div className="min-w-0">
             <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2"><MapPin className="w-5 h-5 text-primary-600" /> Empresas próximas {!center || centerIsClub(center) ? 'do clube' : 'do endereço informado'}</h3>
             <p className="text-xs text-gray-500">Empresas que já estão nos seus contatos são ignoradas.{apiKey && !editingKey && <> · <button onClick={() => { setKeyInput(''); setEditingKey(true); }} className="underline hover:text-primary-600">trocar chave do Google</button></>}</p>
           </div>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-600"><X className="w-5 h-5" /></button>
+          <button onClick={onClose} aria-label="Fechar" title="Fechar (Esc)" className="shrink-0 p-2 -m-2 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100"><X className="w-6 h-6" /></button>
         </div>
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-6 py-4">
 
         {/* Ponto central da busca */}
         <div className="bg-gray-50 border rounded-xl p-3 mb-4 text-sm">
@@ -501,9 +513,9 @@ export const NearbyBusinessesModal: React.FC<Props> = ({ existingContacts, onAdd
               </div>
             ) : (
               <div className="border rounded-xl overflow-hidden">
-                <div className="overflow-x-auto max-h-[60vh]">
+                <div className="overflow-x-auto">
                   <table className="w-full text-sm min-w-[900px]">
-                    <thead className="bg-gray-50 sticky top-0 z-10">
+                    <thead className="bg-gray-50">
                       <tr className="text-left text-xs font-bold text-gray-500 uppercase">
                         <th className="p-3 w-10"><button onClick={toggleAll}>{allSelected ? <CheckSquare className="w-5 h-5 text-primary-600" /> : <Square className="w-5 h-5 text-gray-300" />}</button></th>
                         <th className="p-3">Nome da empresa</th>
@@ -547,6 +559,7 @@ export const NearbyBusinessesModal: React.FC<Props> = ({ existingContacts, onAdd
             </p>
           </>
         )}
+        </div>
       </div>
     </div>
   );
