@@ -1,13 +1,14 @@
 
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Activity, Student, Group, User, UserRole, Transaction, TransactionType, PaymentStatus, PaymentMethod, Lineup, OWN_GOAL_ID } from '../types';
-import { Calendar as CalendarIcon, Clock, CheckCircle, Users, Repeat, CheckSquare, Square, Search, User as UserIcon, FileText, XCircle, Edit, Trophy, Coins, DollarSign, Trash2, MapPin, Megaphone, X, Play, Pause, Zap, ChevronLeft, ChevronRight, Filter, Minus, PlusCircle, Medal, BarChart3, ChevronDown, DollarSign as CashIcon, Goal, ChevronRight as ChevronRightIcon, Flag, AlertTriangle, Layout, FileSpreadsheet, Star } from 'lucide-react';
+import { Calendar as CalendarIcon, Clock, CheckCircle, Users, Repeat, CheckSquare, Square, Search, User as UserIcon, FileText, XCircle, Edit, Trophy, Coins, DollarSign, Trash2, MapPin, Megaphone, X, Play, Pause, Zap, ChevronLeft, ChevronRight, Filter, Minus, PlusCircle, Medal, BarChart3, ChevronDown, DollarSign as CashIcon, Goal, ChevronRight as ChevronRightIcon, Flag, AlertTriangle, Layout, FileSpreadsheet, Star, ClipboardList } from 'lucide-react';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
 import { sendZApiMessage } from '../services/zapiService';
 import { createMPPreference } from '../services/mercadoPago';
 import { TacticalLineup } from '../components/TacticalLineup';
+import { TrainingFinishModal, Stars, trainingScore } from '../components/TrainingFinishModal';
 import { supabase } from '../lib/supabaseClient';
 
 interface SchedulePageProps {
@@ -41,6 +42,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
   const [selectedActivityId, setSelectedActivityId] = useState<string | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
   const [showFinishModal, setShowFinishModal] = useState(false);
+  const [trainingFinishId, setTrainingFinishId] = useState<string | null>(null); // treino sendo encerrado
   const [showLineupModal, setShowLineupModal] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -785,7 +787,9 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
                     const confirmedCount = (a.rsvps || []).filter(r => r.status === 'CONFIRMED').length;
                     const declinedCount = (a.rsvps || []).filter(r => r.status === 'DECLINED').length;
                     const noResponseCount = attendeesCount - confirmedCount - declinedCount;
-                    const isFinished = a.type === 'GAME' && typeof a.homeScore === 'number' && typeof a.awayScore === 'number';
+                    const isTraining = a.type !== 'GAME';
+                    const isFinished = (a.type === 'GAME' && typeof a.homeScore === 'number' && typeof a.awayScore === 'number') || (isTraining && !!a.finishedAt);
+                    const tScore = isTraining ? trainingScore(a.trainingRatings) : null;
 
                     return (
                       <div key={a.id} className={`bg-white p-5 rounded-xl border transition-all cursor-pointer ${selectedActivityId === a.id ? 'border-primary-500 ring-1 ring-primary-500 shadow-md' : 'border-gray-100 hover:border-primary-200'}`} onClick={() => setSelectedActivityId(a.id)}>
@@ -801,6 +805,21 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
                                     <div className="font-bold text-sm mb-2 text-gray-600 uppercase tracking-tight">{a.opponent || 'Adversário não informado'}{a.walkover && <span className="ml-2 bg-gray-800 text-white text-[10px] px-1.5 py-0.5 rounded font-black normal-case">{a.walkover === 'WIN' ? 'Vitória por W.O.' : 'Derrota por W.O.'}</span>}</div>
                                     <div className="flex items-center gap-4"><div className="text-center"><span className="text-[10px] text-gray-400 block font-bold">GAROTOS</span><span className="text-2xl font-black text-primary-600">{a.homeScore}</span></div><span className="text-gray-300 font-bold text-lg">X</span><div className="text-center"><span className="text-[10px] text-gray-400 block font-bold">VISITANTE</span><span className="text-2xl font-black text-gray-700">{a.awayScore}</span></div></div>
                                 </div>)}
+                                {isTraining && (a.trainingPlan || a.finishedAt) && (
+                                  <div className="mt-3 p-3 bg-blue-50 rounded-lg border border-blue-100 text-sm">
+                                    {a.finishedAt && (
+                                      <div className={`flex flex-wrap items-center gap-2 ${a.trainingPlan ? 'mb-2' : ''}`}>
+                                        <span className="text-[10px] font-black text-blue-700 uppercase">Nota geral do treino</span>
+                                        <span className="text-xl font-black text-gray-900">{tScore ? tScore.avg.toLocaleString('pt-BR', { maximumFractionDigits: 1 }) : '—'}</span>
+                                        {tScore && <Stars value={Math.round(tScore.avg)} size="w-4 h-4" />}
+                                        <span className="text-xs text-gray-500">{tScore ? `${tScore.count} aluno(s) avaliado(s)` : 'sem notas'}</span>
+                                      </div>
+                                    )}
+                                    {a.trainingPlan && (
+                                      <p className="text-blue-900 whitespace-pre-wrap line-clamp-3"><span className="font-bold text-[10px] uppercase text-blue-700 mr-1">Plano:</span>{a.trainingPlan}</p>
+                                    )}
+                                  </div>
+                                )}
                                 <div className="flex flex-wrap gap-3 mt-3 text-sm text-gray-500">
                                     {viewMode === 'UPCOMING' && <span className="flex items-center gap-1 font-medium text-primary-600"><CalendarIcon className="w-4 h-4" />{formatDate(a.date)}</span>}
                                     <span className="flex items-center gap-1"><Clock className="w-4 h-4" />{a.startTime}</span>
@@ -833,6 +852,11 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
                                         <Layout className="w-4 h-4" />
                                       </button>
                                     )}
+                                    {isTraining && (
+                                      <button onClick={(e) => { e.stopPropagation(); setTrainingFinishId(a.id); }} className="p-1.5 text-orange-600 hover:bg-orange-50 rounded-lg transition-colors" title={a.finishedAt ? 'Notas do treino' : 'Encerrar treino (dar notas)'}>
+                                        <Flag className="w-4 h-4" />
+                                      </button>
+                                    )}
                                     {a.type === 'GAME' && (
                                       <button onClick={(e) => handleOpenFinishMatch(e, a)} className="p-1.5 text-orange-600 hover:bg-orange-50 rounded-lg transition-colors" title="Encerrar Partida (Lançar Placar)">
                                         <Flag className="w-4 h-4" />
@@ -861,6 +885,12 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
                       <span className="truncate mr-2">Lista: {selectedActivity.title}</span>
                       {selectedActivity.fee ? <span className="text-[10px] text-orange-600 font-black bg-orange-100 px-2 py-1 rounded whitespace-nowrap uppercase">R$ {selectedActivity.fee.toFixed(2)}</span> : null}
                     </div>
+                    {selectedActivity.type !== 'GAME' && selectedActivity.trainingPlan && (
+                        <div className="px-4 py-3 bg-blue-50 text-xs text-blue-900 border-b border-blue-100 whitespace-pre-wrap">
+                            <span className="font-bold text-blue-700 uppercase tracking-wide mr-1">O que será realizado:</span>
+                            {selectedActivity.trainingPlan}
+                        </div>
+                    )}
                     {selectedActivity.description && (
                         <div className="px-4 py-3 bg-yellow-50 text-xs text-yellow-800 border-b border-yellow-100 italic">
                             <span className="font-bold not-italic text-yellow-900 uppercase tracking-wide mr-1">Observação:</span>
@@ -899,6 +929,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
                                                     </div>
                                                 )}
                                                 <span className={`${s.name.length > 15 ? 'text-[9px]' : 'text-[10px]'} sm:${s.name.length > 20 ? 'text-xs' : 'text-sm'} font-medium truncate block ${isCriticalDefaulter ? 'text-red-700 font-black uppercase' : ''}`} style={{ maxWidth: '100%' }}>{s.name}</span>
+                                                {selectedActivity.trainingRatings?.[s.id] ? <span className="shrink-0 flex items-center gap-0.5 text-[10px] font-black text-yellow-600" title="Nota no treino"><Star className="w-3 h-3 fill-yellow-400 text-yellow-400" />{selectedActivity.trainingRatings[s.id]}</span> : null}
                                             </div>
                                             {isCriticalDefaulter && (
                                                 <div className="flex items-center gap-1 mt-0.5 min-w-0">
@@ -1059,6 +1090,9 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
                     {newActivity.type === 'TRAINING' && (<div className="animate-in fade-in slide-in-from-top-1 duration-200"><label className="block text-sm font-bold text-gray-700 mb-1 flex items-center gap-2"><Repeat className="w-4 h-4 text-primary-600" />Recorrência</label><select className="w-full border border-gray-200 rounded-lg p-2.5 bg-white outline-none focus:ring-2 focus:ring-primary-500 cursor-pointer text-sm" value={newActivity.recurrence} onChange={e => setNewActivity({...newActivity, recurrence: e.target.value as any})}><option value="none">Evento Único</option><option value="weekly">Semanalmente (até o fim do ano)</option></select></div>)}
                     <div className="bg-gray-50 p-4 rounded-xl space-y-3"><div className="flex items-center gap-2"><input type="checkbox" id="modal-has-fee" checked={hasFee} onChange={e => setHasFee(e.target.checked)} className="rounded text-primary-600 focus:ring-primary-500 w-4 h-4 cursor-pointer" /><label htmlFor="modal-has-fee" className="text-sm font-bold text-gray-700 cursor-pointer">Possui taxa extra?</label></div>{hasFee && (<div className="animate-in fade-in slide-in-from-top-1 duration-200"><label className="block text-[10px] font-black text-primary-600 uppercase mb-1 tracking-wider">Valor da Taxa (R$)</label><input type="number" step="0.01" className="w-full border border-primary-200 rounded-lg p-2 bg-white outline-none focus:ring-2 focus:ring-primary-500 font-bold" placeholder="0,00" value={newActivity.fee} onChange={e => setNewActivity({...newActivity, fee: parseFloat(e.target.value) || 0})} /></div>)}</div>
                     <div><label className="block text-sm font-bold text-gray-700 mb-1">{newActivity.type === 'GAME' ? 'Local do Jogo' : 'Localização'}</label><input className="w-full border border-gray-200 rounded-lg p-2.5 outline-none focus:ring-2 focus:ring-primary-500 transition-shadow" placeholder="Ex: Quadra 01, Estádio Municipal..." value={newActivity.location} onChange={e => setNewActivity({...newActivity, location: e.target.value})} /></div>
+                    {newActivity.type !== 'GAME' && (
+                      <div><label className="block text-sm font-bold text-gray-700 mb-1 flex items-center gap-1.5"><ClipboardList className="w-4 h-4 text-blue-600" /> O que será realizado no treino</label><textarea className="w-full border border-blue-200 bg-blue-50/40 rounded-lg p-2.5 outline-none focus:ring-2 focus:ring-blue-500 transition-shadow resize-y min-h-[6rem]" placeholder={"Ex.:\n1. Aquecimento e alongamento (10 min)\n2. Passe e domínio em duplas (20 min)\n3. Finalização (20 min)\n4. Coletivo (30 min)"} value={newActivity.trainingPlan || ''} onChange={e => setNewActivity({...newActivity, trainingPlan: e.target.value})} /></div>
+                    )}
                     <div><label className="block text-sm font-bold text-gray-700 mb-1">Observação</label><textarea className="w-full border border-gray-200 rounded-lg p-2.5 outline-none focus:ring-2 focus:ring-primary-500 transition-shadow resize-none h-24" placeholder="Informações adicionais sobre a atividade..." value={newActivity.description || ''} onChange={e => setNewActivity({...newActivity, description: e.target.value})} /></div>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       <div><label className="block text-sm font-bold text-gray-700 mb-1">Público Alvo</label><select className="w-full border border-gray-200 rounded-lg p-2.5 bg-white focus:ring-2 focus:ring-primary-500 outline-none cursor-pointer" value={targetType} onChange={e => setTargetType(e.target.value as any)}><option value="GROUP">Grupo Específico</option><option value="INDIVIDUAL">Lista Manual</option></select></div>
@@ -1123,6 +1157,22 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
           </div>
         </div>
       )}
+
+      {trainingFinishId && (() => {
+        const act = activities.find(x => x.id === trainingFinishId);
+        if (!act) return null;
+        return (
+          <TrainingFinishModal
+            activity={act}
+            athletes={getAttendeesList(act)}
+            onClose={() => setTrainingFinishId(null)}
+            onSave={async ({ attendance, trainingRatings, finishedAt }) => {
+              await onUpdateActivity({ ...act, attendance, trainingRatings, finishedAt });
+              setTrainingFinishId(null);
+            }}
+          />
+        );
+      })()}
 
       {showLineupModal && selectedActivity && (
         <TacticalLineup 
