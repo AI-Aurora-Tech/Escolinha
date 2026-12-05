@@ -1,8 +1,11 @@
-
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Activity, Student, Lineup, LineupPosition } from '../types';
-import { X, Save, Printer, Users, ChevronDown, User as UserIcon, Trash2 } from 'lucide-react';
+import { X, Save, Printer, Search, ArrowLeftRight, Eraser, CheckCircle2, XCircle } from 'lucide-react';
 import { jsPDF } from 'jspdf';
+
+// Escalação do jogo, pensada para o celular:
+// 1) escolha o esquema; 2) toque em cada jogador da lista para colocá-lo em campo
+//    (ou no banco); 3) toque em duas posições do campo para trocá-las de lugar.
 
 interface TacticalLineupProps {
   activity: Activity;
@@ -11,7 +14,9 @@ interface TacticalLineupProps {
   onClose: () => void;
 }
 
-const FORMATIONS: Record<string, Omit<LineupPosition, 'studentId'>[]> = {
+type Base = Omit<LineupPosition, 'studentId' | 'jerseyNumber'>;
+
+const FORMATIONS: Record<string, Base[]> = {
   '4-4-2': [
     { id: 'gk', label: 'GOL', x: 50, y: 90 },
     { id: 'rb', label: 'LD', x: 85, y: 70 },
@@ -63,70 +68,175 @@ const FORMATIONS: Record<string, Omit<LineupPosition, 'studentId'>[]> = {
     { id: 'cam', label: 'MC', x: 50, y: 35 },
     { id: 'lam', label: 'ME', x: 20, y: 35 },
     { id: 'st', label: 'CA', x: 50, y: 15 },
-  ]
+  ],
+  // Society (7 jogadores)
+  'Society 2-3-1': [
+    { id: 'gk', label: 'GOL', x: 50, y: 90 },
+    { id: 'rcb', label: 'ZAD', x: 68, y: 72 },
+    { id: 'lcb', label: 'ZAE', x: 32, y: 72 },
+    { id: 'rm', label: 'MD', x: 82, y: 47 },
+    { id: 'cm', label: 'MC', x: 50, y: 50 },
+    { id: 'lm', label: 'ME', x: 18, y: 47 },
+    { id: 'st', label: 'ATA', x: 50, y: 20 },
+  ],
+  'Society 3-2-1': [
+    { id: 'gk', label: 'GOL', x: 50, y: 90 },
+    { id: 'rcb', label: 'ZAD', x: 78, y: 70 },
+    { id: 'cb', label: 'ZAC', x: 50, y: 74 },
+    { id: 'lcb', label: 'ZAE', x: 22, y: 70 },
+    { id: 'rcm', label: 'MC', x: 66, y: 46 },
+    { id: 'lcm', label: 'MC', x: 34, y: 46 },
+    { id: 'st', label: 'ATA', x: 50, y: 20 },
+  ],
+  // Futsal (5 jogadores)
+  'Futsal 2-2': [
+    { id: 'gk', label: 'GOL', x: 50, y: 90 },
+    { id: 'rcb', label: 'FIX', x: 68, y: 66 },
+    { id: 'lcb', label: 'FIX', x: 32, y: 66 },
+    { id: 'rw', label: 'ALA', x: 68, y: 30 },
+    { id: 'lw', label: 'ALA', x: 32, y: 30 },
+  ],
+  'Futsal 1-2-1': [
+    { id: 'gk', label: 'GOL', x: 50, y: 90 },
+    { id: 'cb', label: 'FIX', x: 50, y: 68 },
+    { id: 'rw', label: 'ALA', x: 80, y: 45 },
+    { id: 'lw', label: 'ALA', x: 20, y: 45 },
+    { id: 'st', label: 'PIV', x: 50, y: 20 },
+  ],
 };
 
+const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
+const firstNames = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).join(' ');
+
 export const TacticalLineup: React.FC<TacticalLineupProps> = ({ activity, students, onSave, onClose }) => {
-  const [lineup, setLineup] = useState<Lineup>(activity.lineup || {
-    formation: '4-4-2',
-    starting: FORMATIONS['4-4-2'].map(p => ({ ...p, studentId: undefined, jerseyNumber: undefined })),
-    reserves: []
+  const [lineup, setLineup] = useState<Lineup>(() => {
+    const saved = activity.lineup;
+    if (saved && Array.isArray(saved.starting)) return { formation: saved.formation || '4-4-2', starting: saved.starting, reserves: saved.reserves || [] };
+    return { formation: '4-4-2', starting: FORMATIONS['4-4-2'].map(p => ({ ...p })), reserves: [] };
+  });
+  const [selectedPosId, setSelectedPosId] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+  const [showAll, setShowAll] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  // Esc fecha e trava a rolagem do fundo.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { window.removeEventListener('keydown', onKey); document.body.style.overflow = prev; };
+  }, [onClose]);
+
+  const byId = useMemo(() => new Map(students.map(s => [s.id, s])), [students]);
+  const rsvpOf = (id: string) => activity.rsvps?.find(r => r.studentId === id)?.status;
+
+  // Convocados: turma do jogo ou participantes marcados (+ quem já está escalado).
+  const called = useMemo(() => {
+    const ids = new Set<string>(
+      activity.groupId
+        ? students.filter(s => s.active && (s.groupIds || []).includes(activity.groupId!)).map(s => s.id)
+        : activity.participants || []
+    );
+    lineup.starting.forEach(p => p.studentId && ids.add(p.studentId));
+    lineup.reserves.forEach(r => ids.add(r.studentId));
+    return ids;
+  }, [activity, students]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const pool = useMemo(() => {
+    const base = showAll || called.size === 0 ? students.filter(s => s.active || called.has(s.id)) : students.filter(s => called.has(s.id));
+    const q = search.trim().toLowerCase();
+    return base
+      .filter(s => !q || s.name.toLowerCase().includes(q))
+      .sort((a, b) => {
+        const d = (rsvpOf(a.id) === 'DECLINED' ? 1 : 0) - (rsvpOf(b.id) === 'DECLINED' ? 1 : 0);
+        return d || a.name.localeCompare(b.name);
+      });
+  }, [students, called, showAll, search]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const posOf = (studentId: string) => lineup.starting.find(p => p.studentId === studentId);
+  const isReserve = (studentId: string) => lineup.reserves.some(r => r.studentId === studentId);
+  const jerseyOf = (studentId: string) => posOf(studentId)?.jerseyNumber ?? lineup.reserves.find(r => r.studentId === studentId)?.jerseyNumber ?? '';
+  const filled = lineup.starting.filter(p => p.studentId).length;
+  const selectedPos = lineup.starting.find(p => p.id === selectedPosId) || null;
+
+  // Tira o jogador de onde estiver (campo ou banco).
+  const without = (l: Lineup, studentId: string): Lineup => ({
+    ...l,
+    starting: l.starting.map(p => (p.studentId === studentId ? { ...p, studentId: undefined, jerseyNumber: undefined } : p)),
+    reserves: l.reserves.filter(r => r.studentId !== studentId),
   });
 
-  const [selectedPosId, setSelectedPosId] = useState<string | null>(null);
-  const [showPlayerSelect, setShowPlayerSelect] = useState(false);
-  const [jerseyNumber, setJerseyNumber] = useState('');
-
-  const participants = activity.groupId 
-    ? students.filter(s => s.active && (s.groupIds || []).includes(activity.groupId!))
-    : students.filter(s => activity.participants?.includes(s.id));
-  
-  const usedStudentIds = new Set([
-    ...lineup.starting.map(p => p.studentId).filter(Boolean),
-    ...lineup.reserves.map(r => r.studentId)
-  ]);
-
-  const availablePlayers = participants
-    .filter(s => !usedStudentIds.has(s.id))
-    .sort((a, b) => a.name.localeCompare(b.name));
-
-  const handleFormationChange = (formation: string) => {
-    const basePositions = FORMATIONS[formation];
-    const newStarting = basePositions.map(base => {
-      // Try to keep existing players if possible
-      const existing = lineup.starting.find(p => p.id === base.id);
-      return { ...base, studentId: existing?.studentId, jerseyNumber: existing?.jerseyNumber };
+  const changeFormation = (formation: string) => {
+    if (formation === lineup.formation) return;
+    const base = FORMATIONS[formation];
+    const old = lineup.starting.filter(p => p.studentId);
+    const keep = new Map(old.filter(p => base.some(b => b.id === p.id)).map(p => [p.id, p]));
+    const displaced = old.filter(p => !keep.has(p.id));
+    const starting: LineupPosition[] = base.map(b => {
+      const k = keep.get(b.id) || (displaced.length ? displaced.shift() : undefined);
+      return { ...b, studentId: k?.studentId, jerseyNumber: k?.jerseyNumber };
     });
-    setLineup({ ...lineup, formation, starting: newStarting });
+    // Quem não coube no novo esquema vai para o banco.
+    const reserves = [...lineup.reserves, ...displaced.map(p => ({ studentId: p.studentId!, jerseyNumber: p.jerseyNumber }))];
+    setLineup({ formation, starting, reserves });
+    setSelectedPosId(null);
   };
 
-  const handleSelectPlayer = (studentId: string) => {
-    const number = jerseyNumber.trim() || undefined;
-    if (selectedPosId) {
-      const newStarting = lineup.starting.map(p => 
-        p.id === selectedPosId ? { ...p, studentId, jerseyNumber: number } : p
-      );
-      setLineup({ ...lineup, starting: newStarting });
-      setSelectedPosId(null);
-      setShowPlayerSelect(false);
-      setJerseyNumber('');
-    } else {
-      // Add to reserves
-      setLineup({ ...lineup, reserves: [...lineup.reserves, { studentId, jerseyNumber: number }] });
-      setShowPlayerSelect(false);
-      setJerseyNumber('');
-    }
+  // Coloca em campo: na posição selecionada ou na primeira vaga livre.
+  const putOnField = (studentId: string) => {
+    const jersey = jerseyOf(studentId) || undefined;
+    let l = without(lineup, studentId);
+    const target = (selectedPosId && l.starting.find(p => p.id === selectedPosId)) || l.starting.find(p => !p.studentId);
+    if (!target) { alert('Todas as posições já estão ocupadas. Toque numa posição do campo para substituir o jogador.'); return; }
+    // Quem estava na posição selecionada vai para o banco.
+    const out = target.studentId;
+    l = { ...l, starting: l.starting.map(p => (p.id === target.id ? { ...p, studentId, jerseyNumber: jersey } : p)) };
+    if (out) l = { ...l, reserves: [...l.reserves, { studentId: out, jerseyNumber: target.jerseyNumber }] };
+    setLineup(l);
+    setSelectedPosId(null);
+  };
+  const putOnBench = (studentId: string) => {
+    const jersey = jerseyOf(studentId) || undefined;
+    const l = without(lineup, studentId);
+    setLineup({ ...l, reserves: [...l.reserves, { studentId, jerseyNumber: jersey }] });
+  };
+  const leaveOut = (studentId: string) => setLineup(without(lineup, studentId));
+
+  const setJersey = (studentId: string, value: string) => {
+    const v = value.replace(/\D/g, '').slice(0, 3) || undefined;
+    setLineup(l => ({
+      ...l,
+      starting: l.starting.map(p => (p.studentId === studentId ? { ...p, jerseyNumber: v } : p)),
+      reserves: l.reserves.map(r => (r.studentId === studentId ? { ...r, jerseyNumber: v } : r)),
+    }));
   };
 
-  const removePlayerFromPosition = (posId: string) => {
-    const newStarting = lineup.starting.map(p => 
-      p.id === posId ? { ...p, studentId: undefined } : p
-    );
-    setLineup({ ...lineup, starting: newStarting });
+  // Toque no campo: seleciona; tocando numa segunda posição, troca as duas de lugar.
+  const tapPosition = (posId: string) => {
+    if (!selectedPosId) return setSelectedPosId(posId);
+    if (selectedPosId === posId) return setSelectedPosId(null);
+    const a = lineup.starting.find(p => p.id === selectedPosId)!;
+    const b = lineup.starting.find(p => p.id === posId)!;
+    setLineup({
+      ...lineup,
+      starting: lineup.starting.map(p =>
+        p.id === a.id ? { ...p, studentId: b.studentId, jerseyNumber: b.jerseyNumber }
+          : p.id === b.id ? { ...p, studentId: a.studentId, jerseyNumber: a.jerseyNumber } : p),
+    });
+    setSelectedPosId(null);
   };
 
-  const removePlayerFromReserves = (studentId: string) => {
-    setLineup({ ...lineup, reserves: lineup.reserves.filter(r => r.studentId !== studentId) });
+  const clearAll = () => {
+    if (!confirm('Limpar toda a escalação?')) return;
+    setLineup({ ...lineup, starting: lineup.starting.map(p => ({ ...p, studentId: undefined, jerseyNumber: undefined })), reserves: [] });
+    setSelectedPosId(null);
+  };
+
+  const save = () => {
+    setSaving(true);
+    // Remove reservas de alunos que não existem mais.
+    onSave({ ...lineup, reserves: lineup.reserves.filter(r => byId.has(r.studentId)) });
   };
 
   const handlePrint = async () => {
@@ -300,232 +410,182 @@ export const TacticalLineup: React.FC<TacticalLineupProps> = ({ activity, studen
     doc.save(`Escalacao_${activity.title}_${activity.date}.pdf`);
   };
 
+  const formations = Object.keys(FORMATIONS);
+  const benchCount = lineup.reserves.length;
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-0 md:p-4 overflow-hidden">
-      <div className="bg-white md:rounded-2xl shadow-2xl w-full max-w-5xl flex flex-col md:flex-row h-full md:h-[90vh] animate-in zoom-in duration-200 overflow-hidden">
-        
-        {/* Left Side: Field */}
-        <div className="flex-[2] bg-emerald-800 p-3 md:p-4 relative overflow-hidden flex flex-col min-h-[400px] md:min-h-0">
-          <div className="flex justify-between items-center mb-3 md:mb-4 text-white">
-            <h3 className="font-bold text-base md:text-lg flex items-center gap-2">
-              <Users className="w-4 h-4 md:w-5 md:h-5" /> Campo Tático
-            </h3>
-            <div className="flex items-center gap-2">
-              <span className="text-[10px] md:text-xs font-medium opacity-80">Esquema:</span>
-              <select 
-                className="bg-emerald-900/50 border border-emerald-600 rounded px-2 py-1 text-[10px] md:text-xs outline-none"
-                value={lineup.formation}
-                onChange={(e) => handleFormationChange(e.target.value)}
-              >
-                {Object.keys(FORMATIONS).map(f => <option key={f} value={f}>{f}</option>)}
-              </select>
+    <div className="fixed inset-0 z-50 flex items-stretch md:items-center justify-center bg-black/60 backdrop-blur-sm md:p-4" onClick={onClose}>
+      <div
+        role="dialog" aria-modal="true" aria-label="Escalação"
+        className="bg-white md:rounded-2xl shadow-2xl w-full max-w-5xl flex flex-col overflow-hidden h-full md:h-[90vh]"
+        style={{ maxHeight: '100dvh' }}
+        onClick={e => e.stopPropagation()}
+      >
+        {/* Cabeçalho */}
+        <div className="shrink-0 px-3 md:px-4 pt-3 pb-2 border-b bg-white">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <h3 className="font-bold text-gray-900 text-base md:text-lg leading-tight">Escalação</h3>
+              <p className="text-xs text-gray-500 truncate">{activity.title}{activity.opponent ? ` · x ${activity.opponent}` : ''}</p>
             </div>
+            <button onClick={onClose} className="p-2 -m-1 text-gray-400 hover:text-gray-700 rounded-lg" aria-label="Fechar"><X className="w-6 h-6" /></button>
           </div>
-
-          {/* Football Field Visual */}
-          <div className="flex-1 relative border-2 border-white/40 rounded-lg overflow-hidden bg-emerald-700">
-            {/* Field Markings */}
-            <div className="absolute inset-0 pointer-events-none">
-              <div className="absolute top-0 left-1/2 -translate-x-1/2 w-1/3 h-16 border-b-2 border-x-2 border-white/40"></div>
-              <div className="absolute bottom-0 left-1/2 -translate-x-1/2 w-1/3 h-16 border-t-2 border-x-2 border-white/40"></div>
-              <div className="absolute top-1/2 left-0 w-full h-[1px] bg-white/40"></div>
-              <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-24 h-24 border-2 border-white/40 rounded-full"></div>
-            </div>
-
-            {/* Players on Field */}
-            {lineup.starting.map((pos) => {
-              const student = students.find(s => s.id === pos.studentId);
-              return (
-                <div 
-                  key={pos.id}
-                  className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center group cursor-pointer"
-                  style={{ left: `${pos.x}%`, top: `${pos.y}%` }}
-                  onClick={() => {
-                    setSelectedPosId(pos.id);
-                    setShowPlayerSelect(true);
-                  }}
-                >
-                  <div className={`w-11 h-11 md:w-10 md:h-10 rounded-full flex items-center justify-center border-2 shadow-lg transition-all overflow-hidden relative ${student ? 'bg-white border-primary-600 scale-110' : 'bg-emerald-600/50 border-white/30 hover:bg-emerald-500/50'}`}>
-                    {student ? (
-                      <>
-                        {student.photoUrl ? (
-                          <img src={student.photoUrl} alt={student.name} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
-                        ) : (
-                          <span className="text-primary-700 font-bold text-[11px] md:text-[10px]">{pos.label}</span>
-                        )}
-                        {pos.jerseyNumber && (
-                          <div className="absolute -bottom-1 -right-1 bg-primary-600 text-white text-[8px] font-bold w-4 h-4 rounded-full flex items-center justify-center border border-white shadow-sm">
-                            {pos.jerseyNumber}
-                          </div>
-                        )}
-                      </>
-                    ) : (
-                      <PlusCircle className="w-5 h-5 md:w-4 md:h-4 text-white/50" />
-                    )}
-                  </div>
-                  <div className="mt-1 px-2 py-0.5 bg-black/60 rounded text-[9px] md:text-[10px] text-white font-medium whitespace-nowrap max-w-[70px] md:max-w-[80px] truncate">
-                    {student ? student.name : pos.label}
-                  </div>
-                  {student && (
-                    <button 
-                      className="absolute -top-1 -right-1 bg-red-500 text-white rounded-full p-1 md:p-0.5 md:opacity-0 md:group-hover:opacity-100 transition-opacity shadow-md"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        removePlayerFromPosition(pos.id);
-                      }}
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
-              );
-            })}
+          <div className="mt-2 -mx-3 md:mx-0 px-3 md:px-0 flex gap-1.5 overflow-x-auto pb-1" style={{ scrollbarWidth: 'none' }}>
+            {formations.map(f => (
+              <button
+                key={f}
+                onClick={() => changeFormation(f)}
+                className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-bold border transition-colors ${lineup.formation === f ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'}`}
+              >
+                {f}
+              </button>
+            ))}
           </div>
         </div>
 
-        {/* Right Side: Controls & Reserves */}
-        <div className="w-full md:w-80 bg-gray-50 border-t md:border-t-0 md:border-l flex flex-col h-[40vh] md:h-auto">
-          <div className="p-3 md:p-4 border-b flex justify-between items-center bg-white sticky top-0 z-10">
-            <h4 className="font-bold text-gray-800 text-sm md:text-base">Escalação</h4>
-            <button onClick={onClose} className="text-gray-400 hover:text-gray-600 p-1"><X className="w-5 h-5 md:w-6 md:h-6" /></button>
+        {/* Corpo: no celular rola tudo junto; no computador, campo e lista lado a lado */}
+        <div className="flex-1 min-h-0 overflow-y-auto md:overflow-hidden md:flex">
+          {/* Campo */}
+          <div className="bg-emerald-800 p-3 md:w-[46%] md:overflow-y-auto md:flex md:flex-col md:justify-center">
+            <div
+              className="relative mx-auto w-full rounded-lg border-2 border-white/40 bg-emerald-700 overflow-hidden select-none"
+              style={{ aspectRatio: '3 / 4', maxWidth: 'min(100%, calc(52dvh * 0.75))' }}
+            >
+              <div className="absolute inset-0 pointer-events-none">
+                <div className="absolute top-0 left-1/2 -translate-x-1/2 w-1/2 h-[14%] border-b-2 border-x-2 border-white/40" />
+                <div className="absolute bottom-0 left-1/2 -translate-x-1/2 w-1/2 h-[14%] border-t-2 border-x-2 border-white/40" />
+                <div className="absolute top-1/2 left-0 w-full h-0.5 bg-white/40" />
+                <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[28%] aspect-square border-2 border-white/40 rounded-full" />
+              </div>
+              {lineup.starting.map(pos => {
+                const s = pos.studentId ? byId.get(pos.studentId) : undefined;
+                const sel = pos.id === selectedPosId;
+                return (
+                  <button
+                    key={pos.id}
+                    type="button"
+                    onClick={() => tapPosition(pos.id)}
+                    className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center w-[19%] focus:outline-none"
+                    style={{ left: `${pos.x}%`, top: `${pos.y}%` }}
+                    aria-label={`${pos.label}${s ? `: ${s.name}` : ' (vaga)'}`}
+                    aria-pressed={sel}
+                  >
+                    <span className={`relative w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center border-2 shadow-md text-[11px] font-black overflow-hidden transition-transform
+                      ${sel ? 'ring-4 ring-yellow-300 scale-110' : ''}
+                      ${s ? 'bg-white border-white text-emerald-800' : 'bg-emerald-600/40 border-dashed border-white/60 text-white/80'}`}>
+                      {s ? (pos.jerseyNumber || (s.photoUrl ? <img src={s.photoUrl} alt="" className="w-full h-full object-cover" referrerPolicy="no-referrer" /> : initials(s.name))) : '+'}
+                    </span>
+                    <span className="mt-0.5 max-w-full px-1 rounded bg-black/55 text-[9px] sm:text-[10px] leading-tight text-white font-semibold truncate">
+                      {s ? firstNames(s.name) : pos.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="mt-2 text-center text-[11px] text-emerald-100">
+              {selectedPos
+                ? selectedPos.studentId
+                  ? `${selectedPos.label} selecionado: toque em outra posição para trocar, ou num jogador da lista para substituir.`
+                  : `Vaga ${selectedPos.label} selecionada: toque num jogador da lista.`
+                : 'Toque num jogador da lista para escalar. Toque em duas posições para trocá-las.'}
+            </p>
+            {selectedPos?.studentId && (
+              <div className="mt-2 flex justify-center gap-2">
+                <button onClick={() => { putOnBench(selectedPos.studentId!); setSelectedPosId(null); }} className="px-3 py-1.5 rounded-lg bg-white/15 text-white text-xs font-bold">Mandar p/ banco</button>
+                <button onClick={() => { leaveOut(selectedPos.studentId!); setSelectedPosId(null); }} className="px-3 py-1.5 rounded-lg bg-white/15 text-white text-xs font-bold">Tirar</button>
+              </div>
+            )}
           </div>
 
-          <div className="flex-1 overflow-y-auto p-4 space-y-6">
-            {/* Reserves Section */}
-            <div>
-              <div className="flex justify-between items-center mb-3">
-                <h5 className="text-xs font-black text-gray-400 uppercase tracking-widest">Reservas</h5>
-                <button 
-                  onClick={() => {
-                    setSelectedPosId(null);
-                    setShowPlayerSelect(true);
-                  }}
-                  className="text-[10px] bg-primary-600 text-white px-2 py-1 rounded font-bold hover:bg-primary-700 transition-colors"
-                >
-                  Adicionar
-                </button>
+          {/* Lista de jogadores */}
+          <div className="md:flex-1 md:overflow-y-auto bg-gray-50">
+            <div className="sticky top-0 z-10 bg-gray-50/95 backdrop-blur px-3 pt-3 pb-2 border-b">
+              <div className="flex items-center justify-between gap-2 text-xs mb-2">
+                <span className="font-bold text-gray-700">Em campo <span className="text-emerald-700">{filled}/{lineup.starting.length}</span> · Banco <span className="text-blue-700">{benchCount}</span></span>
+                <button onClick={clearAll} className="flex items-center gap-1 text-gray-500 hover:text-red-600 font-bold"><Eraser className="w-3.5 h-3.5" /> Limpar</button>
               </div>
-              <div className="space-y-2">
-                {lineup.reserves.length > 0 ? lineup.reserves
-                  .map(r => ({ ...r, student: students.find(s => s.id === r.studentId) }))
-                  .filter((item): item is { studentId: string; jerseyNumber?: string; student: Student } => !!item.student)
-                  .sort((a, b) => a.student.name.localeCompare(b.student.name))
-                  .map(({ student, jerseyNumber }) => {
-                  return (
-                    <div key={student.id} className="flex items-center justify-between bg-white p-2 rounded-lg border border-gray-100 shadow-sm">
-                      <div className="flex items-center gap-2 overflow-hidden">
-                        <div className="w-6 h-6 bg-gray-100 rounded-full flex items-center justify-center flex-shrink-0 relative">
-                          {student.photoUrl ? (
-                            <img src={student.photoUrl} alt={student.name} className="w-full h-full object-cover rounded-full" referrerPolicy="no-referrer" />
-                          ) : (
-                            <UserIcon className="w-3 h-3 text-gray-400" />
-                          )}
-                          {jerseyNumber && (
-                            <div className="absolute -bottom-1 -right-1 bg-primary-600 text-white text-[6px] font-bold w-3 h-3 rounded-full flex items-center justify-center border border-white">
-                              {jerseyNumber}
-                            </div>
-                          )}
-                        </div>
-                        <span className="text-xs font-medium text-gray-700 truncate">{student.name}</span>
-                      </div>
-                      <button 
-                        onClick={() => removePlayerFromReserves(student.id)}
-                        className="text-gray-300 hover:text-red-500 transition-colors"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  );
-                }) : (
-                  <div className="text-center py-4 border border-dashed rounded-lg text-gray-400 text-[10px] uppercase font-bold">
-                    Nenhum reserva
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* List of convocados summary */}
-            <div>
-              <h5 className="text-xs font-black text-gray-400 uppercase tracking-widest mb-3">Convocados ({participants.length})</h5>
-              <div className="text-[10px] text-gray-500 space-y-1">
-                <div className="flex justify-between"><span>Em campo:</span><span className="font-bold text-emerald-600">{lineup.starting.filter(p => p.studentId).length}</span></div>
-                <div className="flex justify-between"><span>No banco:</span><span className="font-bold text-primary-600">{lineup.reserves.length}</span></div>
-                <div className="flex justify-between"><span>Não relacionados:</span><span className="font-bold text-orange-600">{availablePlayers.length}</span></div>
-              </div>
-            </div>
-          </div>
-
-          {/* Footer Actions */}
-          <div className="p-3 md:p-4 border-t bg-white space-y-2 sticky bottom-0 z-10">
-            <div className="grid grid-cols-2 md:grid-cols-1 gap-2">
-              <button 
-                onClick={handlePrint}
-                className="flex items-center justify-center gap-2 bg-gray-100 text-gray-700 py-2.5 rounded-xl text-xs md:text-sm font-bold hover:bg-gray-200 transition-colors"
-              >
-                <Printer className="w-4 h-4" /> <span className="hidden md:inline">Imprimir</span><span className="md:hidden">PDF</span>
-              </button>
-              <button 
-                onClick={() => onSave(lineup)}
-                className="flex items-center justify-center gap-2 bg-primary-600 text-white py-2.5 rounded-xl text-xs md:text-sm font-black shadow-lg shadow-primary-100 hover:bg-primary-700 transition-all uppercase tracking-tight"
-              >
-                <Save className="w-4 h-4" /> Salvar
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Player Selection Modal Overlay */}
-        {showPlayerSelect && (
-          <div className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-sm flex items-end md:items-center justify-center p-0 md:p-4">
-            <div className="bg-white rounded-t-2xl md:rounded-xl shadow-2xl w-full max-w-sm p-4 animate-in slide-in-from-bottom-full md:slide-in-from-bottom-4 duration-300">
-              <div className="flex justify-between items-center mb-4">
-                <h5 className="font-bold text-gray-800">
-                  {selectedPosId ? `Selecionar ${lineup.starting.find(p => p.id === selectedPosId)?.label}` : 'Adicionar Reserva'}
-                </h5>
-                <button onClick={() => { setShowPlayerSelect(false); setJerseyNumber(''); }} className="p-2"><X className="w-6 h-6 text-gray-400" /></button>
-              </div>
-
-              <div className="mb-4">
-                <label className="block text-xs font-bold text-gray-400 uppercase mb-1">Nº da Camisa (Opcional)</label>
-                <input 
-                  type="number" 
-                  value={jerseyNumber}
-                  onChange={(e) => setJerseyNumber(e.target.value)}
-                  placeholder="Ex: 10"
-                  className="w-full bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:border-primary-500 transition-colors"
+              <div className="relative">
+                <Search className="w-4 h-4 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  value={search}
+                  onChange={e => setSearch(e.target.value)}
+                  placeholder="Buscar jogador"
+                  className="w-full pl-8 pr-3 py-2 text-sm border border-gray-200 rounded-lg bg-white outline-none focus:ring-2 focus:ring-emerald-500"
                 />
               </div>
-
-              <div className="max-h-[50vh] md:max-h-64 overflow-y-auto space-y-2 pr-1 pb-4">
-                {availablePlayers.length > 0 ? availablePlayers.map(s => (
-                  <button 
-                    key={s.id}
-                    onClick={() => handleSelectPlayer(s.id)}
-                    className="w-full text-left p-3.5 hover:bg-primary-50 rounded-xl text-sm font-medium text-gray-700 transition-colors flex items-center gap-3 border border-gray-100 hover:border-primary-100 shadow-sm"
-                  >
-                    <div className="w-10 h-10 bg-gray-100 rounded-full flex items-center justify-center overflow-hidden flex-shrink-0">
-                      {s.photoUrl ? (
-                        <img src={s.photoUrl} alt={s.name} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
-                      ) : (
-                        <UserIcon className="w-5 h-5 text-gray-400" />
-                      )}
-                    </div>
-                    <span className="truncate">{s.name}</span>
-                  </button>
-                )) : (
-                  <div className="text-center py-12 text-gray-400 text-sm">
-                    Nenhum jogador disponível.
-                  </div>
-                )}
-              </div>
+              {called.size > 0 && (
+                <label className="mt-2 flex items-center gap-2 text-xs text-gray-600">
+                  <input type="checkbox" checked={showAll} onChange={e => setShowAll(e.target.checked)} />
+                  Mostrar todos os alunos ativos (não só os convocados)
+                </label>
+              )}
             </div>
+
+            <ul className="p-2 space-y-1.5">
+              {pool.length === 0 && <li className="text-center text-sm text-gray-400 py-8">Nenhum jogador encontrado.</li>}
+              {pool.map(s => {
+                const pos = posOf(s.id);
+                const bench = isReserve(s.id);
+                const rsvp = rsvpOf(s.id);
+                const state = pos ? 'field' : bench ? 'bench' : 'out';
+                return (
+                  <li key={s.id} className={`flex items-center gap-2 rounded-xl border bg-white p-2 ${state === 'field' ? 'border-emerald-300' : state === 'bench' ? 'border-blue-200' : 'border-gray-100'}`}>
+                    <button
+                      type="button"
+                      onClick={() => (state === 'field' && !selectedPosId ? setSelectedPosId(pos!.id) : putOnField(s.id))}
+                      className="flex items-center gap-2 min-w-0 flex-1 text-left"
+                      title={state === 'field' ? 'Selecionar no campo' : 'Escalar como titular'}
+                    >
+                      <span className={`w-9 h-9 shrink-0 rounded-full flex items-center justify-center text-[11px] font-black overflow-hidden ${state === 'field' ? 'bg-emerald-600 text-white' : state === 'bench' ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-500'}`}>
+                        {s.photoUrl ? <img src={s.photoUrl} alt="" className="w-full h-full object-cover" referrerPolicy="no-referrer" /> : initials(s.name)}
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block text-sm font-semibold text-gray-800 truncate">{s.name}</span>
+                        <span className="flex items-center gap-1 text-[11px]">
+                          {state === 'field' && <span className="font-bold text-emerald-700">Titular · {pos!.label}</span>}
+                          {state === 'bench' && <span className="font-bold text-blue-700">Banco</span>}
+                          {state === 'out' && <span className="text-gray-400">Fora</span>}
+                          {rsvp === 'CONFIRMED' && <span className="flex items-center gap-0.5 text-green-600"><CheckCircle2 className="w-3 h-3" />confirmou</span>}
+                          {rsvp === 'DECLINED' && <span className="flex items-center gap-0.5 text-red-500"><XCircle className="w-3 h-3" />não vai</span>}
+                        </span>
+                      </span>
+                    </button>
+                    {state !== 'out' && (
+                      <input
+                        value={jerseyOf(s.id)}
+                        onChange={e => setJersey(s.id, e.target.value)}
+                        inputMode="numeric"
+                        placeholder="nº"
+                        aria-label={`Número da camisa de ${s.name}`}
+                        className="w-11 shrink-0 text-center text-sm border border-gray-200 rounded-lg py-1.5 outline-none focus:ring-2 focus:ring-emerald-500"
+                      />
+                    )}
+                    <div className="flex shrink-0 rounded-lg border border-gray-200 overflow-hidden text-[11px] font-bold" role="group" aria-label={`Situação de ${s.name}`}>
+                      <button type="button" onClick={() => putOnField(s.id)} aria-pressed={state === 'field'} className={`px-2 py-2 ${state === 'field' ? 'bg-emerald-600 text-white' : 'text-gray-600 hover:bg-gray-50'}`}>
+                        {state === 'field' && selectedPosId && selectedPosId !== pos!.id ? <ArrowLeftRight className="w-3.5 h-3.5" /> : 'Tit'}
+                      </button>
+                      <button type="button" onClick={() => putOnBench(s.id)} aria-pressed={state === 'bench'} className={`px-2 py-2 border-l border-gray-200 ${state === 'bench' ? 'bg-blue-600 text-white' : 'text-gray-600 hover:bg-gray-50'}`}>Res</button>
+                      <button type="button" onClick={() => leaveOut(s.id)} aria-pressed={state === 'out'} className={`px-2 py-2 border-l border-gray-200 ${state === 'out' ? 'bg-gray-500 text-white' : 'text-gray-600 hover:bg-gray-50'}`} aria-label="Fora">
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
           </div>
-        )}
+        </div>
+
+        {/* Rodapé */}
+        <div className="shrink-0 border-t bg-white p-3 flex gap-2" style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}>
+          <button onClick={handlePrint} className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-gray-100 text-gray-700 text-sm font-bold hover:bg-gray-200">
+            <Printer className="w-4 h-4" /> PDF
+          </button>
+          <button onClick={save} disabled={saving} className="flex-1 flex items-center justify-center gap-2 py-3 rounded-xl bg-emerald-600 text-white text-sm font-black hover:bg-emerald-700 disabled:opacity-60">
+            <Save className="w-4 h-4" /> Salvar escalação
+          </button>
+        </div>
       </div>
     </div>
   );
 };
-
-const PlusCircle = ({ className }: { className?: string }) => (
-  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><circle cx="12" cy="12" r="10"/><path d="M8 12h8"/><path d="M12 8v8"/></svg>
-);
