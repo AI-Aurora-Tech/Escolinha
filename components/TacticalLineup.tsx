@@ -159,6 +159,8 @@ export const TacticalLineup: React.FC<TacticalLineupProps> = ({ activity, studen
   const jerseyOf = (studentId: string) => posOf(studentId)?.jerseyNumber ?? lineup.reserves.find(r => r.studentId === studentId)?.jerseyNumber ?? '';
   const filled = lineup.starting.filter(p => p.studentId).length;
   const selectedPos = lineup.starting.find(p => p.id === selectedPosId) || null;
+  // Posição onde o próximo titular vai entrar: a selecionada no campo ou a primeira vaga livre.
+  const target = selectedPos || lineup.starting.find(p => !p.studentId) || null;
 
   // Tira o jogador de onde estiver (campo ou banco).
   const without = (l: Lineup, studentId: string): Lineup => ({
@@ -185,9 +187,11 @@ export const TacticalLineup: React.FC<TacticalLineupProps> = ({ activity, studen
 
   // Coloca em campo: na posição selecionada ou na primeira vaga livre.
   const putOnField = (studentId: string) => {
+    const current = posOf(studentId);
+    // Já está em campo e nenhuma outra posição foi escolhida: só seleciona a posição dele.
+    if (current && (!selectedPos || selectedPos.id === current.id)) { setSelectedPosId(current.id); return; }
     const jersey = jerseyOf(studentId) || undefined;
     let l = without(lineup, studentId);
-    const target = (selectedPosId && l.starting.find(p => p.id === selectedPosId)) || l.starting.find(p => !p.studentId);
     if (!target) { alert('Todas as posições já estão ocupadas. Toque numa posição do campo para substituir o jogador.'); return; }
     // Quem estava na posição selecionada vai para o banco.
     const out = target.studentId;
@@ -460,6 +464,7 @@ export const TacticalLineup: React.FC<TacticalLineupProps> = ({ activity, studen
               {lineup.starting.map(pos => {
                 const s = pos.studentId ? byId.get(pos.studentId) : undefined;
                 const sel = pos.id === selectedPosId;
+                const isTarget = pos.id === target?.id;
                 return (
                   <button
                     key={pos.id}
@@ -470,12 +475,17 @@ export const TacticalLineup: React.FC<TacticalLineupProps> = ({ activity, studen
                     aria-label={`${pos.label}${s ? `: ${s.name}` : ' (vaga)'}`}
                     aria-pressed={sel}
                   >
+                    {isTarget && (
+                      <span className="absolute -top-5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-yellow-300 px-1.5 py-px text-[9px] font-black uppercase text-yellow-900 shadow animate-bounce">
+                        {s ? 'Substituir' : 'Entra aqui'}
+                      </span>
+                    )}
                     <span className={`relative w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center border-2 shadow-md text-[11px] font-black overflow-hidden transition-transform
-                      ${sel ? 'ring-4 ring-yellow-300 scale-110' : ''}
-                      ${s ? 'bg-white border-white text-emerald-800' : 'bg-emerald-600/40 border-dashed border-white/60 text-white/80'}`}>
+                      ${isTarget ? 'ring-4 ring-yellow-300 scale-110' : ''}
+                      ${isTarget && !s ? 'bg-yellow-300 border-yellow-100 text-yellow-900' : s ? 'bg-white border-white text-emerald-800' : 'bg-emerald-600/40 border-dashed border-white/60 text-white/80'}`}>
                       {s ? (pos.jerseyNumber || (s.photoUrl ? <img src={s.photoUrl} alt="" className="w-full h-full object-cover" referrerPolicy="no-referrer" /> : initials(s.name))) : '+'}
                     </span>
-                    <span className="mt-0.5 max-w-full px-1 rounded bg-black/55 text-[9px] sm:text-[10px] leading-tight text-white font-semibold truncate">
+                    <span className={`mt-0.5 max-w-full px-1 rounded text-[9px] sm:text-[10px] leading-tight font-semibold truncate ${isTarget ? 'bg-yellow-300 text-yellow-900' : 'bg-black/55 text-white'}`}>
                       {s ? firstNames(s.name) : pos.label}
                     </span>
                   </button>
@@ -503,6 +513,21 @@ export const TacticalLineup: React.FC<TacticalLineupProps> = ({ activity, studen
               <div className="flex items-center justify-between gap-2 text-xs mb-2">
                 <span className="font-bold text-gray-700">Em campo <span className="text-emerald-700">{filled}/{lineup.starting.length}</span> · Banco <span className="text-blue-700">{benchCount}</span></span>
                 <button onClick={clearAll} className="flex items-center gap-1 text-gray-500 hover:text-red-600 font-bold"><Eraser className="w-3.5 h-3.5" /> Limpar</button>
+              </div>
+              <div className={`mb-2 flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs ${target ? 'bg-yellow-100 border border-yellow-300 text-yellow-900' : 'bg-green-50 border border-green-200 text-green-800'}`} aria-live="polite">
+                {target ? (
+                  <>
+                    <span className="shrink-0 rounded-md bg-yellow-300 px-2 py-1 text-sm font-black">{target.label}</span>
+                    <span className="min-w-0">
+                      {target.studentId
+                        ? <>O próximo <strong>Tit</strong> substitui <strong>{firstNames(byId.get(target.studentId)?.name || '')}</strong> na posição <strong>{target.label}</strong>.</>
+                        : <>O próximo <strong>Tit</strong> entra na posição <strong>{target.label}</strong>.</>}
+                      <span className="block text-[11px] opacity-80">Para escolher outra posição, toque nela no campo.</span>
+                    </span>
+                  </>
+                ) : (
+                  <span className="font-bold">Time completo! Toque numa posição do campo para substituir alguém.</span>
+                )}
               </div>
               <div className="relative">
                 <Search className="w-4 h-4 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
@@ -561,8 +586,8 @@ export const TacticalLineup: React.FC<TacticalLineupProps> = ({ activity, studen
                       />
                     )}
                     <div className="flex shrink-0 rounded-lg border border-gray-200 overflow-hidden text-[11px] font-bold" role="group" aria-label={`Situação de ${s.name}`}>
-                      <button type="button" onClick={() => putOnField(s.id)} aria-pressed={state === 'field'} className={`px-2 py-2 ${state === 'field' ? 'bg-emerald-600 text-white' : 'text-gray-600 hover:bg-gray-50'}`}>
-                        {state === 'field' && selectedPosId && selectedPosId !== pos!.id ? <ArrowLeftRight className="w-3.5 h-3.5" /> : 'Tit'}
+                      <button type="button" onClick={() => putOnField(s.id)} aria-pressed={state === 'field'} title={target && state !== 'field' ? `Titular na posição ${target.label}` : 'Titular'} className={`px-2 py-2 ${state === 'field' ? 'bg-emerald-600 text-white' : 'text-gray-600 hover:bg-gray-50'}`}>
+                        {state === 'field' && selectedPosId && selectedPosId !== pos!.id ? <ArrowLeftRight className="w-3.5 h-3.5" /> : state !== 'field' && target ? <span className="flex flex-col leading-none"><span>Tit</span><span className="text-[9px] text-yellow-700">{target.label}</span></span> : 'Tit'}
                       </button>
                       <button type="button" onClick={() => putOnBench(s.id)} aria-pressed={state === 'bench'} className={`px-2 py-2 border-l border-gray-200 ${state === 'bench' ? 'bg-blue-600 text-white' : 'text-gray-600 hover:bg-gray-50'}`}>Res</button>
                       <button type="button" onClick={() => leaveOut(s.id)} aria-pressed={state === 'out'} className={`px-2 py-2 border-l border-gray-200 ${state === 'out' ? 'bg-gray-500 text-white' : 'text-gray-600 hover:bg-gray-50'}`} aria-label="Fora">
