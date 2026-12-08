@@ -8,6 +8,7 @@ import * as XLSX from 'xlsx';
 import { sendZApiMessage } from '../services/zapiService';
 import { createMPPreference } from '../services/mercadoPago';
 import { TacticalLineup } from '../components/TacticalLineup';
+import { FeeExemptModal } from '../components/FeeExemptModal';
 import { TrainingFinishModal, Stars, trainingScore } from '../components/TrainingFinishModal';
 import { TrainingPlanEditor, TrainingPlanView, TrainingPlanData, parsePlan, serializePlan, durationOf, planProblem } from '../components/TrainingPlan';
 import { supabase } from '../lib/supabaseClient';
@@ -18,7 +19,7 @@ interface SchedulePageProps {
   groups: Group[];
   transactions: Transaction[];
   onAddActivity: (activity: Omit<Activity, 'id'>) => void;
-  onUpdateActivity: (activity: Activity) => void;
+  onUpdateActivity: (activity: Activity) => void | Promise<boolean | void>;
   onUpdateAttendance: (activityId: string, studentId: string) => void;
   onUpdateFeePayment?: (activityId: string, studentId: string) => void; 
   onDeleteActivity?: (activityId: string) => void;
@@ -68,6 +69,29 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
     const extRef = `game_fee_${activityId}_${studentId}`;
     const tx = transactions.find(t => t.externalReference === extRef);
     return tx?.status === PaymentStatus.PAID;
+  };
+
+  const isFeeExempt = (activity: Partial<Activity>, studentId: string) => (activity.feeExempt || []).includes(studentId);
+  const gameHasFee = (activity: Partial<Activity>) => activity.type === 'GAME' && !!activity.fee && activity.fee > 0;
+
+  // Abre a convocação; se o jogo tem taxa, pergunta antes quem é isento.
+  const startConvocation = (activity: Activity, targets: Student[], individual: boolean) => {
+      if (gameHasFee(activity)) setExemptPrompt({ activity, students: targets, individual });
+      else setRecipientPrompt({ activity, students: targets, individual });
+  };
+
+  const saveFeeExempt = async (activity: Activity, exemptIds: string[]) => {
+      const before = [...(activity.feeExempt || [])].sort().join(',');
+      const after = [...exemptIds].sort().join(',');
+      const updated = { ...activity, feeExempt: exemptIds };
+      // Se não conseguiu salvar (ex.: falta rodar add_fee_exempt.sql), não segue com a convocação.
+      if (before !== after && (await onUpdateActivity(updated)) === false) return null;
+      return updated;
+  };
+
+  const toggleFeeExempt = (activity: Activity, studentId: string) => {
+      const list = activity.feeExempt || [];
+      saveFeeExempt(activity, list.includes(studentId) ? list.filter(id => id !== studentId) : [...list, studentId]);
   };
 
   const todayStr = useMemo(() => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }), []);
@@ -125,6 +149,8 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
   // Destinatário da convocação: telefone do responsável ou do próprio aluno.
   const [notifyRecipient, setNotifyRecipient] = useState<ConvocationRecipient>('GUARDIAN');
   const [recipientPrompt, setRecipientPrompt] = useState<{ activity: Activity; students: Student[]; individual: boolean } | null>(null);
+  // Antes da convocação de jogo com taxa: escolher quem é isento (não gera PIX ao confirmar).
+  const [exemptPrompt, setExemptPrompt] = useState<{ activity: Activity; students: Student[]; individual: boolean } | null>(null);
   const notifyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [newActivity, setNewActivity] = useState<Partial<Activity>>({
@@ -276,6 +302,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
             const participants = getAttendeesList(activityData);
             const debtors = participants.filter(s => 
                 (activityData.attendance || []).includes(s.id) && 
+                !isFeeExempt(activityData, s.id) &&
                 !isActivityFeePaid(activityData.id, s.id)
             );
             
@@ -343,7 +370,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
         if (activity.directToGameTime) msg += `🕒 Se for direto para o jogo chegar às: ${activity.directToGameTime}\n`;
         if (activity.askTransport) msg += `🚌 Enquete de Transporte: Responda no link se vai direto ou com a Van do Martinica!\n`;
         if (activity.fee && activity.fee > 0) {
-            msg += `💰 Taxa: R$ ${activity.fee.toFixed(2)}\n`;
+            msg += isFeeExempt(activity, student.id) ? `💰 Taxa: *Isento*\n` : `💰 Taxa: R$ ${activity.fee.toFixed(2)}\n`;
         }
     }
     if (activity.location) msg += `📍 ${activity.type === 'GAME' ? 'Local do Jogo' : 'Local'}: ${activity.location}\n`;
@@ -359,7 +386,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
 
   const handleIndividualNotify = (activity: Activity, student: Student) => {
     // Antes de enviar, pergunta se a convocação vai para o responsável ou para o aluno.
-    setRecipientPrompt({ activity, students: [student], individual: true });
+    startConvocation(activity, [student], true);
   };
 
   const sendIndividualConvocation = async (activity: Activity, student: Student, recipient: ConvocationRecipient) => {
@@ -452,7 +479,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
         const groupName = g ? `${g.name} (${g.type === 'GAME' ? 'Jogo' : 'Treino'})` : 'Lista Avulsa';
 
         if (isPresent) totalPresent++; else totalAbsent++;
-        if (fee > 0) {
+        if (fee > 0 && !isFeeExempt(game, student.id)) {
             if (isPaid) totalCollected += fee; else totalPending += fee;
         }
 
@@ -462,7 +489,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
           student.name,
           groupName,
           isPresent ? 'PRESENTE' : 'AUSENTE',
-          fee > 0 ? (isPaid ? `PAGO (R$ ${fee.toFixed(2)})` : `PENDENTE (R$ ${fee.toFixed(2)})`) : '-'
+          fee > 0 ? (isFeeExempt(game, student.id) ? 'ISENTO' : isPaid ? `PAGO (R$ ${fee.toFixed(2)})` : `PENDENTE (R$ ${fee.toFixed(2)})`) : '-'
         ]);
       });
     });
@@ -586,7 +613,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
         attendees.forEach(student => {
             const isPresent = act.attendance.includes(student.id);
             const goals = act.scorers?.filter(s => s === student.id).length || 0;
-            const feeStatus = act.fee ? (isActivityFeePaid(act.id, student.id) ? 'Pago' : 'Pendente') : '-';
+            const feeStatus = act.fee ? (isFeeExempt(act, student.id) ? 'Isento' : isActivityFeePaid(act.id, student.id) ? 'Pago' : 'Pendente') : '-';
             
             data.push({
                 "Data": formatDate(act.date),
@@ -703,7 +730,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
 
       if (confirm(confirmMsg)) {
           // Antes de enviar, pergunta se a convocação vai para os responsáveis ou para os alunos.
-          setRecipientPrompt({ activity: currentActivity, students: targetStudents, individual: false });
+          startConvocation(currentActivity, targetStudents, false);
       }
   };
 
@@ -986,10 +1013,11 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
                                                     <Megaphone className="w-5 h-5" />
                                                 </button>
                                                 <button onClick={() => onUpdateAttendance(selectedActivity.id, s.id)} className={`p-1.5 rounded-full transition-colors ${pres ? 'bg-green-100 text-green-600' : 'bg-gray-100 text-gray-400 hover:bg-gray-200'}`} title={pres ? "Marcar Falta" : "Marcar Presença"}>{pres ? <CheckCircle className="w-5 h-5" /> : <XCircle className="w-5 h-5" />}</button>
-                                                {selectedActivity.fee && selectedActivity.fee > 0 && (<button onClick={() => onUpdateFeePayment?.(selectedActivity.id, s.id)} className={`p-1.5 rounded-full transition-colors ${isFeePaid ? 'bg-indigo-100 text-indigo-700 hover:bg-indigo-200' : 'bg-gray-100 text-gray-300 hover:bg-gray-200'}`} title={isFeePaid ? "Cancelar Pagamento da Taxa" : "Dar Baixa na Taxa"}><DollarSign className="w-5 h-5" /></button>)}
+                                                {gameHasFee(selectedActivity) && !isFeePaid && (<button onClick={() => toggleFeeExempt(selectedActivity, s.id)} className={`px-1.5 py-1 rounded-full text-[9px] font-black uppercase transition-colors ${isFeeExempt(selectedActivity, s.id) ? 'bg-green-100 text-green-700 hover:bg-green-200' : 'bg-gray-100 text-gray-400 hover:bg-gray-200'}`} title={isFeeExempt(selectedActivity, s.id) ? 'Isento da taxa (toque para cobrar)' : 'Marcar como isento da taxa'}>Isento</button>)}
+                                                {selectedActivity.fee && selectedActivity.fee > 0 && !isFeeExempt(selectedActivity, s.id) && (<button onClick={() => onUpdateFeePayment?.(selectedActivity.id, s.id)} className={`p-1.5 rounded-full transition-colors ${isFeePaid ? 'bg-indigo-100 text-indigo-700 hover:bg-indigo-200' : 'bg-gray-100 text-gray-300 hover:bg-gray-200'}`} title={isFeePaid ? "Cancelar Pagamento da Taxa" : "Dar Baixa na Taxa"}><DollarSign className="w-5 h-5" /></button>)}
                                             </>
                                         ) : (
-                                            <div className="flex items-center gap-2"><div className={pres ? 'text-green-600' : 'text-gray-300'}>{pres ? <CheckCircle className="w-5 h-5" /> : <XCircle className="w-5 h-5" />}</div>{selectedActivity.fee && selectedActivity.fee > 0 && (<div className={isFeePaid ? 'text-indigo-600' : 'text-gray-300'} title={isFeePaid ? "Taxa Paga" : "Taxa Pendente"}><DollarSign className="w-5 h-5" /></div>)}</div>
+                                            <div className="flex items-center gap-2"><div className={pres ? 'text-green-600' : 'text-gray-300'}>{pres ? <CheckCircle className="w-5 h-5" /> : <XCircle className="w-5 h-5" />}</div>{selectedActivity.fee && selectedActivity.fee > 0 && (isFeeExempt(selectedActivity, s.id) ? <span className="text-[10px] font-black uppercase text-green-700 bg-green-100 px-1.5 py-0.5 rounded-full">Isento</span> : <div className={isFeePaid ? 'text-indigo-600' : 'text-gray-300'} title={isFeePaid ? "Taxa Paga" : "Taxa Pendente"}><DollarSign className="w-5 h-5" /></div>)}</div>
                                         )}
                                     </div>
                                 </div>
@@ -1187,6 +1215,22 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
             <div className="flex justify-end gap-2">{notifyIsRunning ? (<button onClick={() => setNotifyIsRunning(false)} className="flex-1 px-4 py-2 bg-red-100 text-red-700 rounded-xl text-sm font-bold hover:bg-red-200 transition-colors"><Pause className="w-4 h-4 inline mr-1" /> PAUSAR</button>) : (<button onClick={() => setNotifyIsRunning(true)} className="flex-1 px-4 py-2 bg-green-100 text-green-700 rounded-xl text-sm font-bold hover:bg-green-200 transition-colors" disabled={notifyCurrentIndex >= notifyQueue.length}><Play className="w-4 h-4 inline mr-1" /> CONTINUAR</button>)}<button onClick={() => setNotifyModalOpen(false)} className="flex-1 px-4 py-2 bg-gray-100 text-gray-600 rounded-xl text-sm font-bold hover:bg-gray-200 transition-colors">FECHAR</button></div>
           </div>
         </div>
+      )}
+
+      {exemptPrompt && (
+        <FeeExemptModal
+          activity={exemptPrompt.activity}
+          athletes={getAttendeesList(exemptPrompt.activity)}
+          paidIds={getAttendeesList(exemptPrompt.activity).filter(s => isActivityFeePaid(exemptPrompt.activity.id, s.id)).map(s => s.id)}
+          onCancel={() => setExemptPrompt(null)}
+          onConfirm={async ids => {
+            const { students: targets, individual } = exemptPrompt;
+            const updated = await saveFeeExempt(exemptPrompt.activity, ids);
+            if (!updated) return;
+            setExemptPrompt(null);
+            setRecipientPrompt({ activity: updated, students: targets, individual });
+          }}
+        />
       )}
 
       {recipientPrompt && (

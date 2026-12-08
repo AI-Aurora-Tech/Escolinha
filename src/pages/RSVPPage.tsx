@@ -93,6 +93,7 @@ export const RSVPPage: React.FC = () => {
             askTransport: actRes.data.ask_transport,
             type: actRes.data.activity_type,
             fee: Number(actRes.data.fee), // Ensure fee is a number
+            feeExempt: Array.isArray(actRes.data.fee_exempt) ? actRes.data.fee_exempt : [],
           } as any;
           setActivity(activityData);
 
@@ -107,6 +108,10 @@ export const RSVPPage: React.FC = () => {
     };
     loadData();
   }, [activityId, studentId]);
+
+  // Atleta marcado como isento da taxa deste jogo: não gera cobrança nem PIX.
+  const isFeeExempt = !!(activity && studentId && (activity.feeExempt || []).includes(studentId));
+  const hasFee = !!(activity?.fee && activity.fee > 0);
 
   const handleResponse = async (newStatus: "CONFIRMED" | "DECLINED", transportOption?: 'DIRECT' | 'TRANSPORT') => {
     if (!activityId || !studentId || !student || !activity) return;
@@ -138,7 +143,15 @@ export const RSVPPage: React.FC = () => {
           console.log("Checking fee for transaction creation:", activity.fee);
 
           // Generate PIX if fee exists
-          if (activity.fee && activity.fee > 0) {
+          if (isFeeExempt) {
+            msg += `\n\n✅ O atleta está *isento da taxa* deste jogo.`;
+            // Garante que não fique nenhuma cobrança pendente para quem é isento.
+            await supabase
+              .from("transactions")
+              .delete()
+              .eq("external_reference", `game_fee_${activityId}_${studentId}`)
+              .eq("status", PaymentStatus.PENDING);
+          } else if (activity.fee && activity.fee > 0) {
             console.log("Fee exists, proceeding to create transaction...");
             setGeneratingPix(true);
             try {
@@ -357,13 +370,13 @@ export const RSVPPage: React.FC = () => {
               </div>
             )}
 
-            {activity.fee && activity.fee > 0 && (
+            {hasFee && (
               <div className="mt-2 pt-2 border-t border-gray-200 flex justify-between items-center">
                 <p className="text-xs font-bold text-gray-400 uppercase">
                   Taxa do Jogo
                 </p>
                 <p className="font-bold text-green-600">
-                  R$ {activity.fee.toFixed(2)}
+                  {isFeeExempt ? "Isento" : `R$ ${activity.fee!.toFixed(2)}`}
                 </p>
               </div>
             )}
@@ -382,6 +395,13 @@ export const RSVPPage: React.FC = () => {
                   <p className="text-sm text-green-600 mt-1">
                     Bom jogo, craque! ⚽🔥
                   </p>
+
+                  {hasFee && isFeeExempt && (
+                    <div className="mt-4 bg-green-100 text-green-800 p-3 rounded-lg font-bold text-sm flex items-center gap-2">
+                      <CheckCircle className="w-4 h-4" />
+                      Atleta isento da taxa deste jogo.
+                    </div>
+                  )}
 
                   {generatingPix && (
                     <div className="mt-4 flex items-center gap-2 text-gray-500 text-sm">

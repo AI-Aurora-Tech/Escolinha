@@ -400,6 +400,7 @@ const AppContent: React.FC = () => {
             recurrence: a.recurrence || 'none',
             attendance: a.attendance || [],
             feePayments: a.fee_payments || [],
+            feeExempt: Array.isArray(a.fee_exempt) ? a.fee_exempt : [],
             lineup: a.activity_type === 'GAME' ? a.lineup : undefined,
             evaluations: (a.activity_type === 'TRAINING' || a.activity_type === 'MONTHLY_EVALUATION') ? a.lineup : undefined,
             description: a.description,
@@ -1009,6 +1010,8 @@ const AppContent: React.FC = () => {
           recurrence: a.recurrence || 'none', 
           attendance: a.attendance || [], 
           fee_payments: a.feePayments || [],
+          // Isentos da taxa: só enviado quando usado (funciona antes de rodar add_fee_exempt.sql).
+          ...(a.feeExempt?.length ? { fee_exempt: a.feeExempt } : {}),
           lineup: (a.type === 'TRAINING' || a.type === 'MONTHLY_EVALUATION') ? a.evaluations : a.lineup,
           description: a.description
       };
@@ -1023,6 +1026,8 @@ const AppContent: React.FC = () => {
         console.error("Error creating activity:", error);
         alert(/walkover/i.test(error.message)
           ? 'Para salvar resultado por W.O., execute uma vez o arquivo add_walkover.sql no SQL Editor do Supabase.'
+          : /fee_exempt/i.test(error.message)
+          ? 'Para marcar atletas isentos da taxa, execute uma vez o arquivo add_fee_exempt.sql no SQL Editor do Supabase.'
           : /training_plan|training_ratings|finished_at/i.test(error.message)
           ? 'Para salvar o plano do treino, execute uma vez o arquivo add_training_fields.sql no SQL Editor do Supabase.'
           : `Erro ao criar atividade: ${error.message}`);
@@ -1056,6 +1061,7 @@ const AppContent: React.FC = () => {
           recurrence: newActivityData.recurrence || 'none',
           attendance: newActivityData.attendance || [],
           feePayments: newActivityData.fee_payments || [],
+          feeExempt: Array.isArray(newActivityData.fee_exempt) ? newActivityData.fee_exempt : [],
           lineup: newActivityData.activity_type === 'GAME' ? newActivityData.lineup : undefined,
           evaluations: (newActivityData.activity_type === 'TRAINING' || newActivityData.activity_type === 'MONTHLY_EVALUATION') ? newActivityData.lineup : undefined,
           description: newActivityData.description,
@@ -1081,16 +1087,20 @@ const AppContent: React.FC = () => {
           ...(a.trainingPlan || originalActivity?.trainingPlan ? { training_plan: a.trainingPlan || null } : {}),
           ...(a.trainingRatings || a.trainingItemRatings || originalActivity?.trainingRatings || originalActivity?.trainingItemRatings ? { training_ratings: joinRatings(a.trainingRatings, a.trainingItemRatings) } : {}),
           ...(a.finishedAt || originalActivity?.finishedAt ? { finished_at: a.finishedAt || null } : {}),
+          // Isentos da taxa: só enviado quando usado (funciona antes de rodar add_fee_exempt.sql).
+          ...(a.feeExempt?.length || originalActivity?.feeExempt?.length ? { fee_exempt: a.feeExempt || [] } : {}),
       };
       const { error: updateError } = await supabase.from('activities').update(payload).eq('id', a.id);
       if (updateError) {
           console.error('Error updating activity:', updateError);
           alert(/walkover/i.test(updateError.message)
               ? 'Para salvar resultado por W.O., execute uma vez o arquivo add_walkover.sql no SQL Editor do Supabase.'
+              : /fee_exempt/i.test(updateError.message)
+              ? 'Para marcar atletas isentos da taxa, execute uma vez o arquivo add_fee_exempt.sql no SQL Editor do Supabase.'
               : /training_plan|training_ratings|finished_at/i.test(updateError.message)
               ? 'Para salvar o plano e as notas do treino, execute uma vez o arquivo add_training_fields.sql no SQL Editor do Supabase.'
               : `Erro ao salvar atividade: ${updateError.message}`);
-          return;
+          return false;
       }
 
       const isGameWithFee = a.type === 'GAME' && a.fee && a.fee > 0;
@@ -1107,6 +1117,15 @@ const AppContent: React.FC = () => {
 
           const existingTxs = transactions.filter(t => t.externalReference?.startsWith(`game_fee_${a.id}_`));
           const participantIdSet = new Set(participantIds);
+          // Atletas isentos da taxa não recebem cobrança; a pendente que já existir é removida.
+          const exemptSet = new Set(a.feeExempt || []);
+          participantIds = participantIds.filter(id => !exemptSet.has(id));
+          if (exemptSet.size > 0) {
+              // Consulta o banco (inclui cobranças criadas pela confirmação e ainda fora do estado local).
+              await supabase.from('transactions').delete()
+                  .in('external_reference', [...exemptSet].map(sid => `game_fee_${a.id}_${sid}`))
+                  .eq('status', PaymentStatus.PENDING);
+          }
           
           const transactionsToInsert = [];
           const transactionsToUpdate = [];
@@ -1189,6 +1208,7 @@ const AppContent: React.FC = () => {
       }
 
       setActivities(prev => prev.map(act => act.id === a.id ? a : act));
+      return true;
   };
 
   const handleDeleteActivity = async (id: string) => {
@@ -1213,7 +1233,7 @@ const AppContent: React.FC = () => {
     await supabase.from('activities').update({ attendance: nextAttendance }).eq('id', activityId);
 
     // Regra: Se for um JOGO com taxa, sincronizar o status da cobrança com a presença.
-    if (activity.type === 'GAME' && activity.fee && activity.fee > 0) {
+    if (activity.type === 'GAME' && activity.fee && activity.fee > 0 && !(activity.feeExempt || []).includes(studentId)) {
         const extRef = `game_fee_${activityId}_${studentId}`;
         const isGameFinished = typeof activity.homeScore === 'number' && typeof activity.awayScore === 'number';
 

@@ -178,6 +178,7 @@ export interface Activity {
   recurrence?: 'weekly' | 'none';
   attendance: string[]; 
   feePayments?: string[]; 
+  feeExempt?: string[];                      // jogo: atletas isentos da taxa (não geram cobrança nem PIX)
   lineup?: Lineup;
   rsvps?: ActivityRSVP[];
   evaluations?: PerformanceEvaluation[];
