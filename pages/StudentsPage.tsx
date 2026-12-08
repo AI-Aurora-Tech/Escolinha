@@ -26,7 +26,7 @@ interface StudentsPageProps {
   onAddTransaction: (t: Omit<Transaction, 'id'>) => void;
   onAddOccurrence: (studentId: string, description: string, date: string) => Promise<boolean>;
   onAddActivity: (a: Omit<Activity, 'id'>) => Promise<void>;
-  onUpdateActivity: (a: Activity) => Promise<void>;
+  onUpdateActivity: (a: Activity) => Promise<boolean | void>;
   onGenerateTuitions: (studentId?: string) => Promise<void>;
   initialFilter?: string;
   initialOpen?: { studentId: string; tab?: 'DETAILS' | 'FINANCE' | 'ATTENDANCE' | 'OCCURRENCES' | 'PERFORMANCE' };
