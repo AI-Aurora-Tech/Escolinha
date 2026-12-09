@@ -9,6 +9,7 @@ import { sendZApiMessage } from '../services/zapiService';
 import { createMPPreference } from '../services/mercadoPago';
 import { TacticalLineup } from '../components/TacticalLineup';
 import { FeeExemptModal } from '../components/FeeExemptModal';
+import { AttendanceModal } from '../components/AttendanceModal';
 import { TrainingFinishModal, Stars, trainingScore } from '../components/TrainingFinishModal';
 import { TrainingPlanEditor, TrainingPlanView, TrainingPlanData, parsePlan, serializePlan, durationOf, planProblem } from '../components/TrainingPlan';
 import { supabase } from '../lib/supabaseClient';
@@ -150,6 +151,8 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
   const [notifyRecipient, setNotifyRecipient] = useState<ConvocationRecipient>('GUARDIAN');
   const [recipientPrompt, setRecipientPrompt] = useState<{ activity: Activity; students: Student[]; individual: boolean } | null>(null);
   // Antes da convocação de jogo com taxa: escolher quem é isento (não gera PIX ao confirmar).
+  // Chamada (presença/falta) aberta direto pelo card da atividade.
+  const [attendanceId, setAttendanceId] = useState<string | null>(null);
   const [exemptPrompt, setExemptPrompt] = useState<{ activity: Activity; students: Student[]; individual: boolean } | null>(null);
   const notifyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -941,6 +944,14 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
                                 </div>
                             )}
                         </div>
+                        {!isGuardian && (
+                          <button
+                            onClick={(e) => { e.stopPropagation(); setSelectedActivityId(a.id); setAttendanceId(a.id); }}
+                            className="mt-4 w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-green-600 text-white text-sm font-black hover:bg-green-700 transition-colors"
+                          >
+                            <CheckSquare className="w-4 h-4" /> Presença <span className="font-bold opacity-90">({presenceCount}/{attendeesCount})</span>
+                          </button>
+                        )}
                       </div>);
                 }) : (<div className="bg-white p-12 rounded-xl border border-dashed text-center flex flex-col items-center justify-center h-64 text-gray-400"><CalendarIcon className="w-12 h-12 mb-2 opacity-20" /><p>Nenhuma atividade para este dia.</p></div>)}
         </div>
@@ -1216,6 +1227,23 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
           </div>
         </div>
       )}
+
+      {attendanceId && (() => {
+        const act = activities.find(x => x.id === attendanceId);
+        if (!act) return null;
+        const hasFee = !!act.fee && act.fee > 0;
+        return (
+          <AttendanceModal
+            activity={act}
+            athletes={getAttendeesList(act)}
+            isFeePaid={id => isActivityFeePaid(act.id, id)}
+            onToggleAttendance={id => onUpdateAttendance(act.id, id)}
+            onToggleFeePaid={hasFee && onUpdateFeePayment ? id => onUpdateFeePayment(act.id, id) : undefined}
+            onToggleExempt={hasFee && act.type === 'GAME' ? id => toggleFeeExempt(act, id) : undefined}
+            onClose={() => setAttendanceId(null)}
+          />
+        );
+      })()}
 
       {exemptPrompt && (
         <FeeExemptModal
