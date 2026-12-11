@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { X, Search, CheckCircle, XCircle, Clock, DollarSign, ClipboardCheck } from 'lucide-react';
+import { X, Search, CheckCircle, XCircle, Clock, DollarSign, ClipboardCheck, UserMinus } from 'lucide-react';
 import { Activity, Student } from '../types';
 
 // Chamada rápida: abre direto do card da atividade (treino ou jogo), sem precisar rolar a tela.
@@ -12,10 +12,11 @@ interface Props {
   onToggleAttendance: (studentId: string) => void;
   onToggleFeePaid?: (studentId: string) => void;
   onToggleExempt?: (studentId: string) => void;
+  onUncall?: (studentIds: string[]) => void;   // jogo: desconvocar atleta(s)
   onClose: () => void;
 }
 
-export const AttendanceModal: React.FC<Props> = ({ activity, athletes, isFeePaid, onToggleAttendance, onToggleFeePaid, onToggleExempt, onClose }) => {
+export const AttendanceModal: React.FC<Props> = ({ activity, athletes, isFeePaid, onToggleAttendance, onToggleFeePaid, onToggleExempt, onUncall, onClose }) => {
   const [search, setSearch] = useState('');
 
   useEffect(() => {
@@ -39,6 +40,7 @@ export const AttendanceModal: React.FC<Props> = ({ activity, athletes, isFeePaid
 
   const present = athletes.filter(s => attendance.has(s.id)).length;
   const paid = athletes.filter(s => isFeePaid(s.id)).length;
+  const noAnswer = athletes.filter(s => !rsvpOf(s.id));
 
   // Só alterna quando o estado muda (o callback é um "toggle").
   const setPresence = (id: string, value: boolean) => { if (attendance.has(id) !== value) onToggleAttendance(id); };
@@ -65,6 +67,11 @@ export const AttendanceModal: React.FC<Props> = ({ activity, athletes, isFeePaid
             {hasFee && <span className="px-2 py-1 rounded-full bg-indigo-50 text-indigo-700">{paid} pagos</span>}
             {hasFee && exempt.size > 0 && <span className="px-2 py-1 rounded-full bg-emerald-50 text-emerald-700">{athletes.filter(s => exempt.has(s.id)).length} isentos</span>}
           </div>
+          {onUncall && noAnswer.length > 0 && (
+            <button onClick={() => onUncall(noAnswer.map(s => s.id))} className="mt-3 w-full flex items-center justify-center gap-2 py-2 rounded-lg border border-red-200 bg-red-50 text-red-700 text-xs font-black hover:bg-red-100">
+              <UserMinus className="w-4 h-4" /> Desconvocar quem não respondeu ({noAnswer.length})
+            </button>
+          )}
           <div className="mt-3 relative">
             <Search className="w-4 h-4 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
             <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar atleta" className="w-full pl-8 pr-3 py-2 text-sm border border-gray-200 rounded-lg outline-none focus:ring-2 focus:ring-green-500" />
@@ -100,14 +107,19 @@ export const AttendanceModal: React.FC<Props> = ({ activity, athletes, isFeePaid
                     </button>
                   </div>
                 </div>
-                {hasFee && (
+                {(hasFee || onUncall) && (
                   <div className="mt-2 flex items-center justify-end gap-2">
-                    {onToggleExempt && !isPaid && (
+                    {onUncall && (
+                      <button type="button" onClick={() => onUncall([s.id])} className="mr-auto px-2 py-1.5 rounded-lg text-[11px] font-black uppercase text-red-500 hover:bg-red-50 flex items-center gap-1" title="Tirar este atleta da convocação">
+                        <UserMinus className="w-3.5 h-3.5" /> Desconvocar
+                      </button>
+                    )}
+                    {hasFee && onToggleExempt && !isPaid && (
                       <button type="button" onClick={() => onToggleExempt(s.id)} aria-pressed={isExempt} className={`px-2.5 py-1.5 rounded-lg text-[11px] font-black uppercase border ${isExempt ? 'bg-emerald-100 border-emerald-300 text-emerald-700' : 'bg-white border-gray-200 text-gray-400 hover:bg-gray-50'}`}>
                         Isento
                       </button>
                     )}
-                    {onToggleFeePaid && !isExempt && (
+                    {hasFee && onToggleFeePaid && !isExempt && (
                       <button type="button" onClick={() => onToggleFeePaid(s.id)} aria-pressed={isPaid} className={`px-2.5 py-1.5 rounded-lg text-[11px] font-black uppercase border flex items-center gap-1 ${isPaid ? 'bg-indigo-100 border-indigo-300 text-indigo-700' : 'bg-white border-gray-200 text-gray-400 hover:bg-gray-50'}`}>
                         <DollarSign className="w-3.5 h-3.5" /> {isPaid ? 'Taxa paga' : 'Dar baixa na taxa'}
                       </button>
