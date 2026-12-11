@@ -10,6 +10,7 @@ import { createMPPreference } from '../services/mercadoPago';
 import { TacticalLineup } from '../components/TacticalLineup';
 import { FeeExemptModal } from '../components/FeeExemptModal';
 import { AttendanceModal } from '../components/AttendanceModal';
+import { UncallModal, fillUncallText } from '../components/UncallModal';
 import { TrainingFinishModal, Stars, trainingScore } from '../components/TrainingFinishModal';
 import { TrainingPlanEditor, TrainingPlanView, TrainingPlanData, parsePlan, serializePlan, durationOf, planProblem } from '../components/TrainingPlan';
 import { supabase } from '../lib/supabaseClient';
@@ -90,6 +91,35 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
       return updated;
   };
 
+  // Desconvoca: tira da lista do jogo (vira lista individual), da escalação, das presenças e das isenções.
+  // A taxa pendente de quem saiu é removida pelo sincronismo de cobranças ao salvar o jogo.
+  const uncallAthletes = async (activity: Activity, ids: string[], opts: { sendMessage: boolean; text: string }) => {
+      const out = new Set(ids);
+      const removed = getAttendeesList(activity).filter(s => out.has(s.id));
+      const lineup = activity.lineup ? {
+          ...activity.lineup,
+          starting: activity.lineup.starting.map(p => (p.studentId && out.has(p.studentId) ? { ...p, studentId: undefined, jerseyNumber: undefined } : p)),
+          reserves: activity.lineup.reserves.filter(r => !out.has(r.studentId)),
+      } : activity.lineup;
+      const updated: Activity = {
+          ...activity,
+          groupId: undefined,
+          participants: getAttendeesList(activity).filter(s => !out.has(s.id)).map(s => s.id),
+          attendance: (activity.attendance || []).filter(id => !out.has(id)),
+          feeExempt: (activity.feeExempt || []).filter(id => !out.has(id)),
+          lineup,
+      };
+      if ((await onUpdateActivity(updated)) === false) return;
+      setUncallPrompt(null);
+      if (opts.sendMessage && removed.length) {
+          setNotifyRecipient('GUARDIAN');
+          setNotifyUncallText(opts.text);
+          setNotifyIsFeeCharging(false);
+          setNotifyActivity(updated); setNotifyQueue(removed); setNotifyCurrentIndex(0); setNotifyIsRunning(true); setNotifyModalOpen(true);
+          setNotifyLogs([`Avisando a desconvocação de ${removed.length} atleta(s)...`]); setNotifyCountdown(1);
+      }
+  };
+
   const toggleFeeExempt = (activity: Activity, studentId: string) => {
       const list = activity.feeExempt || [];
       saveFeeExempt(activity, list.includes(studentId) ? list.filter(id => id !== studentId) : [...list, studentId]);
@@ -153,6 +183,9 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
   // Antes da convocação de jogo com taxa: escolher quem é isento (não gera PIX ao confirmar).
   // Chamada (presença/falta) aberta direto pelo card da atividade.
   const [attendanceId, setAttendanceId] = useState<string | null>(null);
+  // Desconvocação: atletas escolhidos e o texto do aviso (quando a fila de envio é de desconvocação).
+  const [uncallPrompt, setUncallPrompt] = useState<{ activityId: string; studentIds: string[] } | null>(null);
+  const [notifyUncallText, setNotifyUncallText] = useState<string | null>(null);
   const [exemptPrompt, setExemptPrompt] = useState<{ activity: Activity; students: Student[]; individual: boolean } | null>(null);
   const notifyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -314,6 +347,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
                 setNotifyQueue(debtors);
                 setNotifyCurrentIndex(0);
                 setNotifyIsFeeCharging(true);
+                setNotifyUncallText(null);
                 setNotifyIsRunning(true);
                 setNotifyModalOpen(true);
                 setNotifyLogs([`Iniciando cobrança de taxas para ${debtors.length} atletas PRESENTES com pendência...`]);
@@ -329,6 +363,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
             setNotifyQueue(targetStudents);
             setNotifyCurrentIndex(0);
             setNotifyIsFeeCharging(false);
+            setNotifyUncallText(null);
             setNotifyIsRunning(true);
             setNotifyModalOpen(true);
             setNotifyLogs([`Iniciando envio de resultados para ${targetStudents.length} atletas...`]);
@@ -420,7 +455,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
     }
 
     setNotifyRecipient(recipient);
-    setNotifyActivity(activity); setNotifyQueue(targets); setNotifyCurrentIndex(0); setNotifyIsRunning(true); setNotifyModalOpen(true); setNotifyIsFeeCharging(false); setNotifyLogs([`Fila iniciada para ${targets.length} atletas (envio para os ${recipientLabel(recipient)})...`]); setNotifyCountdown(1);
+    setNotifyActivity(activity); setNotifyQueue(targets); setNotifyCurrentIndex(0); setNotifyIsRunning(true); setNotifyModalOpen(true); setNotifyIsFeeCharging(false); setNotifyUncallText(null); setNotifyLogs([`Fila iniciada para ${targets.length} atletas (envio para os ${recipientLabel(recipient)})...`]); setNotifyCountdown(1);
   };
 
   const getFilteredActivitiesForReport = (type?: 'TRAINING' | 'GAME') => allSortedActivities.filter(a => a.date >= reportStartDate && a.date <= reportEndDate && (type ? a.type === type : true));
@@ -762,7 +797,9 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
       if (phone) {
           let msg = '';
           
-          if (notifyIsFeeCharging) {
+          if (notifyUncallText) {
+              msg = fillUncallText(notifyUncallText, notifyActivity, student, formatDate(notifyActivity.date));
+          } else if (notifyIsFeeCharging) {
               msg = `⚽ *COBRANÇA DE TAXA - Garotos do Martinica*\n\nOlá *${student.guardian.name}*! Notamos que a taxa referente ao jogo *${notifyActivity.title}* do atleta *${student.name}* (presente na partida) ainda não foi regularizada.\n\n💰 Valor: *R$ ${notifyActivity.fee?.toFixed(2)}*\n\n*Pagamento via PIX (Celular):* 11987019721\nNome: CLUBE DESPORTIVO MUNICIPAL JARDIM MARTINICA\n\nPor favor, realize o pagamento para mantermos o histórico financeiro em dia. Caso já tenha pago, favor desconsiderar.`;
           } else if (isResults) {
               msg = `⚽ *RESULTADO DE JOGO - Garotos do Martinica*\n\nOlá ${student.guardian.name}, o jogo de hoje terminou! 🏆\nAtleta: *${student.name}*\n\n📌 *${notifyActivity.title}*\n⚔️ Adversário: *${notifyActivity.opponent || 'Não informado'}*\n\n📊 *PLACAR FINAL:* \n*GAROTOS ${notifyActivity.homeScore} X ${notifyActivity.awayScore} ${notifyActivity.opponent || 'ADVERSÁRIO'}*\n`;
@@ -782,7 +819,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
           }
           
       const sent = await sendZApiMessage(phone, msg);
-      if (sent) {
+      if (sent && !notifyUncallText) {
           // Update sent_at in database
           await supabase.from('activities').update({ sent_at: new Date().toISOString() }).eq('id', notifyActivity.id);
       }
@@ -1218,7 +1255,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
       )}
 
       {notifyModalOpen && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
           <div className="bg-white rounded-2xl shadow-xl w-full max-md p-6 border-t-4 border-blue-500">
             <div className="flex justify-between items-center mb-4"><h3 className="text-lg font-black flex items-center gap-2 text-gray-800 uppercase tracking-tighter"><Megaphone className="w-5 h-5 text-blue-600" /> Disparos WhatsApp</h3>{!notifyIsRunning && <button onClick={() => setNotifyModalOpen(false)}><X className="text-gray-400" /></button>}</div>
             <div className="mb-6"><div className="flex justify-between text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider"><span>Progresso da Fila:</span><span>{notifyCurrentIndex} de {notifyQueue.length}</span></div><div className="w-full bg-gray-100 rounded-full h-2.5 mb-4 overflow-hidden"><div className="bg-blue-600 h-2.5 rounded-full transition-all duration-500 shadow-sm" style={{ width: `${(notifyCurrentIndex / notifyQueue.length) * 100}%` }}></div></div>{notifyIsRunning ? (<div className="bg-blue-50 text-blue-800 p-3 rounded-xl text-sm text-center font-bold animate-pulse">Enviando em {notifyCountdown}s...</div>) : (<div className="bg-green-50 text-green-800 p-3 rounded-xl text-sm text-center font-bold">Processo Concluído!</div>)}</div>
@@ -1240,7 +1277,25 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
             onToggleAttendance={id => onUpdateAttendance(act.id, id)}
             onToggleFeePaid={hasFee && onUpdateFeePayment ? id => onUpdateFeePayment(act.id, id) : undefined}
             onToggleExempt={hasFee && act.type === 'GAME' ? id => toggleFeeExempt(act, id) : undefined}
+            onUncall={act.type === 'GAME' && !(typeof act.homeScore === 'number' && typeof act.awayScore === 'number') ? ids => setUncallPrompt({ activityId: act.id, studentIds: ids }) : undefined}
             onClose={() => setAttendanceId(null)}
+          />
+        );
+      })()}
+
+      {uncallPrompt && (() => {
+        const act = activities.find(x => x.id === uncallPrompt.activityId);
+        if (!act) return null;
+        const ids = new Set(uncallPrompt.studentIds);
+        const athletes = getAttendeesList(act).filter(s => ids.has(s.id));
+        if (!athletes.length) return null;
+        return (
+          <UncallModal
+            activity={act}
+            athletes={athletes}
+            dateLabel={formatDate(act.date)}
+            onCancel={() => setUncallPrompt(null)}
+            onConfirm={opts => uncallAthletes(act, uncallPrompt.studentIds, opts)}
           />
         );
       })()}
