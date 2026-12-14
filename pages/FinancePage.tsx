@@ -1,7 +1,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { Transaction, TransactionType, PaymentStatus, Plan, PaymentMethod, Student, Group } from '../types';
-import { ArrowUpCircle, ArrowDownCircle, Plus, Filter, Download, Calendar, FileText, CheckCircle, X, Settings, Save, Lock, Smartphone, Search, Users, Repeat, Clock, CreditCard, AlertCircle, ChevronRight, Edit, FileSpreadsheet, User as UserIcon, ShieldCheck, Sparkles } from 'lucide-react';
+import { ArrowUpCircle, ArrowDownCircle, Plus, Filter, Download, Calendar, FileText, CheckCircle, X, Settings, Save, Lock, Smartphone, Search, Users, Repeat, Clock, CreditCard, AlertCircle, ChevronRight, Edit, FileSpreadsheet, User as UserIcon, ShieldCheck, Sparkles, Wallet } from 'lucide-react';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
@@ -163,7 +163,13 @@ export const FinancePage: React.FC<FinancePageProps> = ({ transactions, plans, s
     .filter(t => t.type === TransactionType.EXPENSE && t.status === PaymentStatus.PAID)
     .reduce((acc, curr) => acc + curr.amount, 0);
 
-  const realizedBalance = totalIncome - totalExpense;
+
+  // Saldo atual da conta: TODAS as receitas recebidas menos TODAS as despesas pagas,
+  // sem depender do período, da busca ou de qualquer filtro.
+  const currentBalance = transactions.reduce((acc, t) => {
+      if (t.status !== PaymentStatus.PAID) return acc;
+      return t.type === TransactionType.INCOME ? acc + t.amount : t.type === TransactionType.EXPENSE ? acc - t.amount : acc;
+  }, 0);
 
   const pendingIncome = transactionsInPeriod
     .filter(t => t.type === TransactionType.INCOME && t.status === PaymentStatus.PENDING && t.date >= todayStr)
@@ -308,7 +314,7 @@ export const FinancePage: React.FC<FinancePageProps> = ({ transactions, plans, s
     doc.setFont("helvetica", "bold");
     doc.text(`Total Recebido: R$ ${totalIncome.toFixed(2)}`, 14, 44);
     doc.text(`Total Pago: R$ ${totalExpense.toFixed(2)}`, 80, 44);
-    doc.text(`Saldo Realizado: R$ ${realizedBalance.toFixed(2)}`, 150, 44);
+    doc.text(`Saldo Atual: R$ ${currentBalance.toFixed(2)}`, 150, 44);
     doc.setFont("helvetica", "normal");
 
     const body = filteredTransactionsList.map(t => [
@@ -411,8 +417,8 @@ export const FinancePage: React.FC<FinancePageProps> = ({ transactions, plans, s
             </div>
             <div className="bg-white p-4 rounded-xl border border-gray-100 shadow-sm">
                 <div className="flex items-center gap-3">
-                    <div className={`p-2 rounded-lg ${realizedBalance >= 0 ? 'bg-blue-100 text-blue-600' : 'bg-orange-100 text-orange-600'}`}><Filter className="w-5 h-5" /></div>
-                    <div><p className="text-[9px] font-black text-gray-400 uppercase">Saldo Período</p><h3 className={`text-base font-black truncate ${realizedBalance >= 0 ? 'text-blue-600' : 'text-orange-600'}`}>R$ {realizedBalance.toFixed(2)}</h3></div>
+                    <div className={`p-2 rounded-lg ${currentBalance >= 0 ? 'bg-blue-100 text-blue-600' : 'bg-orange-100 text-orange-600'}`}><Wallet className="w-5 h-5" /></div>
+                    <div title="Tudo o que já foi recebido menos tudo o que já foi pago. Não muda com os filtros."><p className="text-[9px] font-black text-gray-400 uppercase">Saldo Atual</p><h3 className={`text-base font-black truncate ${currentBalance >= 0 ? 'text-blue-600' : 'text-orange-600'}`}>R$ {currentBalance.toFixed(2)}</h3><p className="text-[8px] font-bold text-gray-400 uppercase">em conta · sem filtros</p></div>
                 </div>
             </div>
             <div className="bg-white p-4 rounded-xl border border-blue-50 shadow-sm ring-1 ring-blue-50">
