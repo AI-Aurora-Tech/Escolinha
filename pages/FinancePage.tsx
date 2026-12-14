@@ -9,6 +9,23 @@ import { supabase } from '../lib/supabaseClient';
 import { AIFilterDialog } from '../components/AIFilterDialog';
 import { Type } from '@google/genai';
 
+// Tipo de receita para separar o que se tem a receber de mensalidade, taxa de jogo, uniforme e o resto.
+type IncomeKind = 'MENSALIDADE' | 'TAXA_JOGO' | 'UNIFORME' | 'OUTRAS';
+const INCOME_KINDS: { key: IncomeKind; label: string; color: string; ring: string }[] = [
+  { key: 'MENSALIDADE', label: 'Mensalidades', color: 'text-primary-700', ring: 'ring-primary-500' },
+  { key: 'TAXA_JOGO', label: 'Taxas de jogo', color: 'text-yellow-700', ring: 'ring-yellow-500' },
+  { key: 'UNIFORME', label: 'Uniformes', color: 'text-indigo-700', ring: 'ring-indigo-500' },
+  { key: 'OUTRAS', label: 'Outras receitas', color: 'text-gray-700', ring: 'ring-gray-500' },
+];
+const incomeKindOf = (t: Transaction): IncomeKind => {
+  const cat = (t.category || '').toLowerCase();
+  const desc = (t.description || '').toLowerCase();
+  if (t.externalReference?.startsWith('game_fee_') || cat === 'taxa de atividade' || desc.startsWith('taxa jogo')) return 'TAXA_JOGO';
+  if (cat === 'mensalidade' || desc.includes('mensalidade')) return 'MENSALIDADE';
+  if (cat === 'uniforme' || desc.includes('uniforme')) return 'UNIFORME';
+  return 'OUTRAS';
+};
+
 interface FinancePageProps {
   students: Student[];
   groups: Group[]; // Adicionado prop de grupos
@@ -31,6 +48,7 @@ export const FinancePage: React.FC<FinancePageProps> = ({ transactions, plans, s
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingTxId, setEditingTxId] = useState<string | null>(null);
   const [filter, setFilter] = useState<'ALL' | 'INCOME' | 'EXPENSE'>('ALL');
+  const [incomeKindFilter, setIncomeKindFilter] = useState<'ALL' | IncomeKind>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | PaymentStatus | 'PENDING_ONLY' | 'LATE_ONLY'>('ALL');
   const [studentSearchFilter, setStudentSearchFilter] = useState('');
   const [isAIFilterOpen, setIsAIFilterOpen] = useState(false);
@@ -119,6 +137,8 @@ export const FinancePage: React.FC<FinancePageProps> = ({ transactions, plans, s
 
   const filteredTransactionsList = transactionsInPeriod.filter(t => {
       const matchesType = filter === 'ALL' || t.type === filter;
+      // Filtro por tipo de receita (mostra só receitas daquele tipo).
+      if (incomeKindFilter !== 'ALL' && (t.type !== TransactionType.INCOME || incomeKindOf(t) !== incomeKindFilter)) return false;
       
       let matchesStatus = true;
       if (statusFilter !== 'ALL') {
@@ -156,6 +176,16 @@ export const FinancePage: React.FC<FinancePageProps> = ({ transactions, plans, s
   const lateIncomeTotal = transactionsInPeriod
     .filter(t => t.type === TransactionType.INCOME && t.status === PaymentStatus.PENDING && t.date < todayStr)
     .reduce((acc, curr) => acc + curr.amount, 0);
+
+  // Receitas separadas por tipo: recebido, a vencer e atrasado no período.
+  const incomeByKind = INCOME_KINDS.map(k => {
+      const list = transactionsInPeriod.filter(t => t.type === TransactionType.INCOME && incomeKindOf(t) === k.key);
+      const sum = (l: Transaction[]) => l.reduce((acc, t) => acc + t.amount, 0);
+      const received = sum(list.filter(t => t.status === PaymentStatus.PAID));
+      const upcoming = sum(list.filter(t => t.status === PaymentStatus.PENDING && t.date >= todayStr));
+      const late = sum(list.filter(t => t.status === PaymentStatus.PENDING && t.date < todayStr));
+      return { ...k, received, upcoming, late, open: upcoming + late, count: list.length };
+  });
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -272,7 +302,7 @@ export const FinancePage: React.FC<FinancePageProps> = ({ transactions, plans, s
     doc.text("Relatório Financeiro - Garotos do Martinica", 14, 20);
     doc.setFontSize(10);
     doc.text(`Período: ${formatDate(startDate)} até ${formatDate(endDate)}`, 14, 28);
-    doc.text(`Tipo de Lançamento: ${filter === 'ALL' ? 'Todos' : filter === 'INCOME' ? 'Receitas' : 'Despesas'}`, 14, 34);
+    doc.text(`Tipo de Lançamento: ${filter === 'ALL' ? 'Todos' : filter === 'INCOME' ? 'Receitas' : 'Despesas'}${incomeKindFilter !== 'ALL' ? ` · ${INCOME_KINDS.find(k => k.key === incomeKindFilter)!.label}` : ''}`, 14, 34);
     
     // Resumo de Totais no Cabeçalho do PDF
     doc.setFont("helvetica", "bold");
@@ -290,8 +320,16 @@ export const FinancePage: React.FC<FinancePageProps> = ({ transactions, plans, s
       `R$ ${t.amount.toFixed(2)}`
     ]);
 
+    // Receitas separadas por tipo (mensalidade, taxa de jogo, uniforme, outras).
     autoTable(doc, {
       startY: 50,
+      head: [['Receitas por tipo', 'Recebido', 'A vencer', 'Atrasado', 'A receber']],
+      body: incomeByKind.map(k => [k.label, `R$ ${k.received.toFixed(2)}`, `R$ ${k.upcoming.toFixed(2)}`, `R$ ${k.late.toFixed(2)}`, `R$ ${k.open.toFixed(2)}`]),
+      headStyles: { fillColor: [59, 130, 246] }
+    });
+
+    autoTable(doc, {
+      startY: ((doc as any).lastAutoTable?.finalY || 50) + 8,
       head: [['Vencimento', 'Descrição', 'Categoria', 'Tipo', 'Status', 'Valor']],
       body: body,
       headStyles: { fillColor: [249, 115, 22] }
@@ -306,6 +344,7 @@ export const FinancePage: React.FC<FinancePageProps> = ({ transactions, plans, s
       'Descrição': t.description,
       'Categoria': t.category || 'Geral',
       'Tipo': t.type === TransactionType.INCOME ? 'Receita' : 'Despesa',
+      'Tipo de Receita': t.type === TransactionType.INCOME ? INCOME_KINDS.find(k => k.key === incomeKindOf(t))!.label : '-',
       'Status': t.status === PaymentStatus.PAID ? 'Pago' : (new Date(t.date) < new Date() ? 'Atrasado' : 'Pendente'),
       'Valor (R$)': t.amount
     }));
@@ -393,6 +432,36 @@ export const FinancePage: React.FC<FinancePageProps> = ({ transactions, plans, s
                     <div className="p-2 bg-orange-100 rounded-lg text-orange-600"><AlertCircle className="w-5 h-5" /></div>
                     <div><p className="text-[9px] font-black text-orange-500 uppercase">Total Atrasado</p><h3 className="text-base font-black text-orange-700 truncate">R$ {lateIncomeTotal.toFixed(2)}</h3></div>
                 </div>
+            </div>
+        </div>
+
+        <div>
+            <div className="flex items-center justify-between mb-2">
+                <h3 className="text-xs font-black text-gray-500 uppercase tracking-wider">Receitas por tipo</h3>
+                {incomeKindFilter !== 'ALL' && <button onClick={() => setIncomeKindFilter('ALL')} className="text-xs font-bold text-primary-600 hover:underline">Mostrar todas</button>}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {incomeByKind.map(k => {
+                    const active = incomeKindFilter === k.key;
+                    return (
+                        <button
+                            key={k.key}
+                            onClick={() => setIncomeKindFilter(active ? 'ALL' : k.key)}
+                            aria-pressed={active}
+                            className={`text-left bg-white p-4 rounded-xl border border-gray-100 shadow-sm transition-all hover:shadow-md ${active ? `ring-2 ${k.ring}` : ''}`}
+                            title={active ? 'Mostrar todas as transações' : `Ver só ${k.label.toLowerCase()} na lista`}
+                        >
+                            <p className={`text-xs font-black uppercase ${k.color} flex items-center justify-between gap-2`}>{k.label}{active && <span className="text-[9px] bg-gray-800 text-white px-1.5 py-0.5 rounded-full">Filtrando a lista</span>}</p>
+                            <p className="mt-1 text-[10px] font-bold text-gray-400 uppercase">A receber</p>
+                            <p className="text-xl font-black text-blue-700">R$ {k.open.toFixed(2)}</p>
+                            <div className="mt-2 grid grid-cols-3 gap-1 text-[10px]">
+                                <div><p className="font-bold text-gray-400 uppercase">Recebido</p><p className="font-black text-green-700">R$ {k.received.toFixed(2)}</p></div>
+                                <div><p className="font-bold text-gray-400 uppercase">A vencer</p><p className="font-black text-blue-600">R$ {k.upcoming.toFixed(2)}</p></div>
+                                <div><p className="font-bold text-gray-400 uppercase">Atrasado</p><p className="font-black text-orange-600">R$ {k.late.toFixed(2)}</p></div>
+                            </div>
+                        </button>
+                    );
+                })}
             </div>
         </div>
 
