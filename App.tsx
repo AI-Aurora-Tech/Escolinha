@@ -17,6 +17,7 @@ import { RSVPPage } from './src/pages/RSVPPage';
 import LogsPage from './src/pages/LogsPage';
 import { Student, Group, Plan, Transaction, Activity, User, UserRole, PaymentStatus, TransactionType, PaymentMethod, Occurrence } from './types';
 import { tuitionDueDate } from './utils/businessDays';
+import { amountDue, LATE_DAILY_FEE } from './utils/lateFees';
 import { settlePixRef, isRecentPixRef } from './services/pixCharge';
 import { supabase } from './lib/supabaseClient';
 import { Menu, Loader2 } from 'lucide-react';
@@ -151,7 +152,10 @@ const buildTuitionPayloads = (
       category: 'Mensalidade',
       // Com desconto: cobra o valor com desconto até o vencimento; depois passa para o integral.
       amount: discount ?? plan.price,
-      ...(discount ? { full_amount: plan.price, discount_amount: discount } : {}),
+      // Valor integral guardado sempre (base dos juros); juros de R$ 0,50/dia a partir do 11º dia de atraso.
+      full_amount: plan.price,
+      ...(discount ? { discount_amount: discount } : {}),
+      late_fee_daily: LATE_DAILY_FEE,
       type: TransactionType.INCOME,
       date: tuitionDueDate(year, m, plan.dueDay || 10),
       status: PaymentStatus.PENDING,
@@ -372,6 +376,7 @@ const AppContent: React.FC = () => {
             recurrence: t.recurrence || 'NONE',
             fullAmount: t.full_amount != null ? Number(t.full_amount) : undefined,
             discountAmount: t.discount_amount != null ? Number(t.discount_amount) : undefined,
+            lateFeeDaily: t.late_fee_daily != null ? Number(t.late_fee_daily) : undefined,
             createdAt: t.created_at
         } as Transaction)));
         // Mensalidades com desconto que venceram sem pagamento passam a valer o valor integral.
@@ -468,10 +473,13 @@ const AppContent: React.FC = () => {
   // Depois do vencimento (dia útil), a mensalidade em aberto passa do valor com desconto para o integral.
   const applyLateFullAmounts = async (rows: any[]) => {
     const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
-    const late = rows.filter(t => t.status === PaymentStatus.PENDING && t.full_amount != null && t.date < today && Number(t.amount) !== Number(t.full_amount));
+    // Valor do dia: integral após o vencimento e, nas mensalidades novas, + juros a partir do 11º dia.
+    const due = (t: any) => amountDue({ amount: Number(t.amount), date: t.date, fullAmount: t.full_amount != null ? Number(t.full_amount) : undefined,
+      discountAmount: t.discount_amount != null ? Number(t.discount_amount) : undefined, lateFeeDaily: t.late_fee_daily != null ? Number(t.late_fee_daily) : undefined } as Transaction, today);
+    const late = rows.filter(t => t.status === PaymentStatus.PENDING && t.full_amount != null && t.date < today && Math.abs(Number(t.amount) - due(t)) > 0.001);
     if (!late.length) return;
-    await Promise.all(late.map(t => supabase.from('transactions').update({ amount: Number(t.full_amount) }).eq('id', t.id).eq('status', PaymentStatus.PENDING)));
-    const ids = new Map(late.map(t => [t.id, Number(t.full_amount)]));
+    await Promise.all(late.map(t => supabase.from('transactions').update({ amount: due(t) }).eq('id', t.id).eq('status', PaymentStatus.PENDING)));
+    const ids = new Map(late.map(t => [t.id, due(t)]));
     setTransactions(prev => prev.map(tx => (ids.has(tx.id) ? { ...tx, amount: ids.get(tx.id)! } : tx)));
   };
 
@@ -495,10 +503,17 @@ const AppContent: React.FC = () => {
     if (payloads.length === 0) return;
     let { error } = await supabase.from('transactions').insert(payloads);
     if (!error) return;
+    // Banco sem a coluna de juros (add_late_fee.sql não executado): grava sem os juros.
+    if (/late_fee_daily/i.test(error.message || '')) {
+      alert('Para aplicar os juros por atraso nas novas mensalidades, execute uma vez o arquivo add_late_fee.sql no SQL Editor do Supabase. As mensalidades foram geradas sem os juros.');
+      payloads = payloads.map(({ late_fee_daily, ...rest }) => rest);
+      ({ error } = await supabase.from('transactions').insert(payloads));
+      if (!error) return;
+    }
     // Banco sem as colunas de desconto (add_plan_discount.sql não executado): grava sem elas.
     if (/full_amount|discount_amount/i.test(error.message || '')) {
       alert('Para gravar o desconto das mensalidades, execute uma vez o arquivo add_plan_discount.sql no SQL Editor do Supabase. As mensalidades foram geradas sem o desconto.');
-      payloads = payloads.map(({ full_amount, discount_amount, ...rest }) => ({ ...rest, amount: full_amount ?? rest.amount }));
+      payloads = payloads.map(({ full_amount, discount_amount, late_fee_daily, ...rest }) => ({ ...rest, amount: full_amount ?? rest.amount }));
       ({ error } = await supabase.from('transactions').insert(payloads));
       if (!error) return;
     }
@@ -981,13 +996,13 @@ const AppContent: React.FC = () => {
           }
       }
 
-      // Mensalidade com desconto baixada pelos botões de pagamento (sem valor informado):
-      // pago até o vencimento → valor com desconto; depois → valor integral.
+      // Mensalidade baixada pelos botões de pagamento (sem valor informado): o valor sai da data do
+      // pagamento — desconto até o vencimento, integral depois e juros a partir do 11º dia (se houver).
       const txBefore = transactions.find(tx => tx.id === t.id);
       if (t.status === PaymentStatus.PAID && txBefore?.status !== PaymentStatus.PAID && t.amount === undefined
-          && txBefore?.fullAmount != null && txBefore?.discountAmount != null) {
+          && txBefore?.fullAmount != null) {
           const payDay = t.paymentDate || new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
-          t = { ...t, amount: payDay <= txBefore.date ? txBefore.discountAmount : txBefore.fullAmount };
+          t = { ...t, amount: amountDue(txBefore, payDay) };
           payload.amount = t.amount;
       }
 

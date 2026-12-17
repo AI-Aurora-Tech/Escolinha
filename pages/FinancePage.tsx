@@ -6,6 +6,7 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
 import { supabase } from '../lib/supabaseClient';
+import { amountDue, lateInterest, daysLate, LATE_GRACE_DAYS } from '../utils/lateFees';
 import { AIFilterDialog } from '../components/AIFilterDialog';
 import { Type } from '@google/genai';
 
@@ -559,7 +560,7 @@ export const FinancePage: React.FC<FinancePageProps> = ({ transactions, plans, s
                                             {t.status === PaymentStatus.PAID ? 'Pago' : (t.status === PaymentStatus.CANCELLED ? 'Cancelado' : (isLate ? 'Atrasada' : 'Pendente'))}
                                         </span>
                                     </td>
-                                    <td className={`px-6 py-4 text-right font-black whitespace-nowrap ${t.type === TransactionType.INCOME ? 'text-green-600' : 'text-red-600'}`}>{t.type === TransactionType.EXPENSE && '- '}R$ {t.amount.toFixed(2)}{t.fullAmount != null && t.discountAmount != null && t.status === PaymentStatus.PENDING && <span className="block text-[10px] font-bold text-gray-400">{t.date >= todayStr ? `R$ ${t.fullAmount.toFixed(2)} após o vencimento` : `desconto de R$ ${(t.fullAmount - t.discountAmount).toFixed(2)} perdido`}</span>}</td>
+                                    <td className={`px-6 py-4 text-right font-black whitespace-nowrap ${t.type === TransactionType.INCOME ? 'text-green-600' : 'text-red-600'}`}>{t.type === TransactionType.EXPENSE && '- '}R$ {t.amount.toFixed(2)}{t.fullAmount != null && t.discountAmount != null && t.status === PaymentStatus.PENDING && <span className="block text-[10px] font-bold text-gray-400">{t.date >= todayStr ? `R$ ${t.fullAmount.toFixed(2)} após o vencimento` : `desconto de R$ ${(t.fullAmount - t.discountAmount).toFixed(2)} perdido`}</span>}{t.status === PaymentStatus.PENDING && lateInterest(t, todayStr) > 0 && <span className="block text-[10px] font-bold text-orange-600">inclui juros R$ {lateInterest(t, todayStr).toFixed(2)}</span>}</td>
                                     <td className="px-6 py-4 text-right">
                                       <div className="flex justify-end gap-2">
                                         <button onClick={() => handleOpenEditModal(t)} className="text-primary-600 hover:text-primary-800 p-1.5 hover:bg-primary-50 rounded-lg transition-colors" title="Editar"><Edit className="w-4 h-4" /></button>
@@ -596,7 +597,7 @@ export const FinancePage: React.FC<FinancePageProps> = ({ transactions, plans, s
                                 <div className="text-right flex flex-col items-end">
                                     <p className={`font-black text-base ${t.type === TransactionType.INCOME ? 'text-green-600' : 'text-red-600'}`}>
                                         {t.type === TransactionType.EXPENSE && '- '}R$ {t.amount.toFixed(2)}
-                                        {t.fullAmount != null && t.discountAmount != null && t.status === PaymentStatus.PENDING && <span className="block text-[10px] font-bold text-gray-400">{t.date >= todayStr ? `R$ ${t.fullAmount.toFixed(2)} após o vencimento` : `desconto de R$ ${(t.fullAmount - t.discountAmount).toFixed(2)} perdido`}</span>}
+                                        {t.fullAmount != null && t.discountAmount != null && t.status === PaymentStatus.PENDING && <span className="block text-[10px] font-bold text-gray-400">{t.date >= todayStr ? `R$ ${t.fullAmount.toFixed(2)} após o vencimento` : `desconto de R$ ${(t.fullAmount - t.discountAmount).toFixed(2)} perdido`}</span>}{t.status === PaymentStatus.PENDING && lateInterest(t, todayStr) > 0 && <span className="block text-[10px] font-bold text-orange-600">inclui juros R$ {lateInterest(t, todayStr).toFixed(2)}</span>}
                                     </p>
                                     <span className={`text-[9px] font-black px-2 py-0.5 rounded uppercase block mt-1 ${
                                         t.status === PaymentStatus.PAID ? 'bg-green-100 text-green-700' : 
@@ -644,10 +645,12 @@ export const FinancePage: React.FC<FinancePageProps> = ({ transactions, plans, s
                   <div className="flex justify-between items-center mb-4"><h3 className="text-lg font-black text-gray-800 uppercase">Confirmar Pagamento</h3><button onClick={() => setPayModalOpen(false)} className="text-gray-400 hover:text-gray-600"><X className="w-5 h-5" /></button></div>
                   <div className="space-y-4">
                       <p className="text-sm text-gray-600">Baixa em: <strong>{txToPay.description}</strong></p>
-                      <p className="text-2xl font-black text-center py-4 bg-gray-50 rounded-xl text-primary-600">R$ {(txToPay.fullAmount != null && txToPay.discountAmount != null ? (payDate <= txToPay.date ? txToPay.discountAmount : txToPay.fullAmount) : txToPay.amount).toFixed(2)}</p>
-                      {txToPay.fullAmount != null && txToPay.discountAmount != null && (
+                      <p className="text-2xl font-black text-center py-4 bg-gray-50 rounded-xl text-primary-600">R$ {amountDue(txToPay, payDate).toFixed(2)}</p>
+                      {txToPay.fullAmount != null && (txToPay.discountAmount != null || lateInterest(txToPay, payDate) > 0) && (
                           <p className={`text-xs text-center font-bold ${payDate <= txToPay.date ? 'text-green-700' : 'text-orange-600'}`}>
-                              {payDate <= txToPay.date ? 'Pago até o vencimento: valor com desconto.' : `Pago após o vencimento (${formatDate(txToPay.date)}): valor integral.`}
+                              {payDate <= txToPay.date
+                                  ? 'Pago até o vencimento: valor com desconto.'
+                                  : `Pago após o vencimento (${formatDate(txToPay.date)}): valor integral R$ ${txToPay.fullAmount.toFixed(2)}${lateInterest(txToPay, payDate) > 0 ? ` + juros R$ ${lateInterest(txToPay, payDate).toFixed(2)} (${daysLate(txToPay.date, payDate) - LATE_GRACE_DAYS} dia(s) após o 10º dia)` : ''}.`}
                           </p>
                       )}
                       <div><label className="block text-[10px] font-black text-gray-500 uppercase mb-1">Data do Pagamento</label><input type="date" className="w-full border rounded-lg p-2.5 outline-none focus:ring-2 focus:ring-primary-500" value={payDate} onChange={(e) => setPayDate(e.target.value)} /></div>
