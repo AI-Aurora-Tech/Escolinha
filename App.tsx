@@ -17,6 +17,7 @@ import { RSVPPage } from './src/pages/RSVPPage';
 import LogsPage from './src/pages/LogsPage';
 import { Student, Group, Plan, Transaction, Activity, User, UserRole, PaymentStatus, TransactionType, PaymentMethod, Occurrence } from './types';
 import { tuitionDueDate } from './utils/businessDays';
+import { settlePixRef, isRecentPixRef } from './services/pixCharge';
 import { supabase } from './lib/supabaseClient';
 import { Menu, Loader2 } from 'lucide-react';
 import { sendZApiMessage } from './services/zapiService';
@@ -375,6 +376,8 @@ const AppContent: React.FC = () => {
         } as Transaction)));
         // Mensalidades com desconto que venceram sem pagamento passam a valer o valor integral.
         if (currentUser?.role !== UserRole.RESPONSAVEL) void applyLateFullAmounts(transactionsData);
+        // Garantia da baixa automática: confere no Mercado Pago os PIX recentes ainda em aberto.
+        void reconcilePixPayments(transactionsData);
     } catch (e: any) { errors.push(e.message); }
 
     // Usuários do sistema
@@ -451,6 +454,15 @@ const AppContent: React.FC = () => {
         .gte('date', `${year}-01-01`)
         .lte('date', `${year}-12-31`));
     return rows.map((r: any) => ({ id: r.id, studentId: r.student_id, date: r.date, status: r.status, category: r.category } as Transaction));
+  };
+
+  // PIX gerados no portal (últimos 3 dias) com cobranças ainda em aberto: se o Mercado Pago já
+  // aprovou, dá baixa (cobre o caso de o webhook não ter avisado).
+  const reconcilePixPayments = async (rows: any[]) => {
+    const refs = Array.from(new Set(rows.filter(t => t.status === PaymentStatus.PENDING && t.pix_ref && isRecentPixRef(t.pix_ref)).map(t => t.pix_ref as string))).slice(0, 10);
+    for (const ref of refs) {
+      try { await settlePixRef(ref); } catch (e) { console.warn('Falha ao conferir PIX', ref, e); }
+    }
   };
 
   // Depois do vencimento (dia útil), a mensalidade em aberto passa do valor com desconto para o integral.
