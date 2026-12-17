@@ -2,6 +2,7 @@ import { supabase } from '../lib/supabaseClient';
 import { getMPAccessToken } from './mercadoPago';
 import { sendZApiMessage } from './zapiService';
 import { Transaction, PaymentStatus, PaymentMethod } from '../types';
+import { amountDue } from '../utils/lateFees';
 
 // PIX do portal do responsável: um único código do Mercado Pago para uma ou várias cobranças.
 // As cobranças escolhidas recebem a mesma referência na coluna pix_ref (a external_reference
@@ -11,9 +12,8 @@ import { Transaction, PaymentStatus, PaymentMethod } from '../types';
 
 export const todaySP = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
 
-// Valor a pagar hoje: mensalidade com desconto vale o desconto até o vencimento e o integral depois.
-export const effectiveAmount = (tx: Transaction, today = todaySP()) =>
-  tx.fullAmount != null && tx.discountAmount != null ? (today <= tx.date ? tx.discountAmount : tx.fullAmount) : tx.amount;
+// Valor a pagar hoje: desconto até o vencimento, integral depois e juros a partir do 11º dia (mensalidades novas).
+export const effectiveAmount = (tx: Transaction, today = todaySP()) => amountDue(tx, today);
 
 export const newPixRef = () => `pix_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 

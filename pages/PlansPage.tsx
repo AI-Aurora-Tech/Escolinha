@@ -209,7 +209,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({ plans, students, onAddPlan
                         <label className="block text-sm font-medium text-gray-700 mb-1">Dia de Vencimento</label>
                         <input required type="number" min="1" max="31" className="w-full border rounded-lg p-2.5 focus:ring-2 focus:ring-primary-500 outline-none" 
                             value={form.dueDay} onChange={e => setForm({...form, dueDay: parseInt(e.target.value)})} />
-                        <p className="mt-1 text-[11px] text-gray-500">Vale para todos os meses. Se cair em fim de semana ou feriado nacional, vence no próximo dia útil. Só afeta mensalidades novas.</p>
+                        <p className="mt-1 text-[11px] text-gray-500">Vale para todos os meses. Se cair em fim de semana ou feriado nacional, vence no próximo dia útil. Mensalidades novas: a partir do 11º dia de atraso, juros de R$ 0,50 por dia.</p>
                     </div>
                     <div>
                         <label className="block text-sm font-medium text-gray-700 mb-1">Observação</label>

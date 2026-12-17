@@ -204,6 +204,7 @@ export interface Transaction {
   recurrence?: 'NONE' | 'MONTHLY'; // Novo campo
   fullAmount?: number;     // mensalidade com desconto: valor integral (vale após o vencimento)
   discountAmount?: number; // mensalidade com desconto: valor se pago até o vencimento
+  lateFeeDaily?: number;   // mensalidades novas: juros por dia a partir do 11º dia de atraso
   createdAt?: string;
 }
 

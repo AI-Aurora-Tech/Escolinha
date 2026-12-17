@@ -8,6 +8,7 @@ import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { supabase } from '../lib/supabaseClient';
+import { lateInterest } from '../utils/lateFees';
 import { effectiveAmount, newPixRef, todaySP, isPixApproved, settlePixRef } from '../services/pixCharge';
 import { createPixPayment, createMPPreference } from '../services/mercadoPago';
 import { sendZApiMessage, sendZApiPoll } from '../services/zapiService';
@@ -1787,7 +1788,7 @@ Equipe Garotos do Martinica 🏆`;
                                              </div>
                                          </div>
                                          <div className="flex items-center justify-between sm:justify-end w-full sm:w-auto gap-4 pl-14 sm:pl-0">
-                                              <div className={`font-black text-lg shrink-0 text-right ${isCancelled ? 'text-gray-400 line-through' : 'text-gray-800'}`}>R$ {tx.amount.toFixed(2)}{tx.fullAmount != null && tx.discountAmount != null && tx.status === PaymentStatus.PENDING && tx.date >= todayStr && <span className="block text-[10px] font-bold text-gray-400">R$ {tx.fullAmount.toFixed(2)} após o vencimento</span>}</div>
+                                              <div className={`font-black text-lg shrink-0 text-right ${isCancelled ? 'text-gray-400 line-through' : 'text-gray-800'}`}>R$ {tx.amount.toFixed(2)}{tx.fullAmount != null && tx.discountAmount != null && tx.status === PaymentStatus.PENDING && tx.date >= todayStr && <span className="block text-[10px] font-bold text-gray-400">R$ {tx.fullAmount.toFixed(2)} após o vencimento</span>}{tx.status === PaymentStatus.PENDING && lateInterest(tx, todayStr) > 0 && <span className="block text-[10px] font-bold text-orange-600">inclui juros R$ {lateInterest(tx, todayStr).toFixed(2)}</span>}</div>
                                               {!isGuardian && tx.status === PaymentStatus.PENDING && (
                                                   <div className="flex items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shrink-0">
                                                       <button onClick={(e) => { e.stopPropagation(); handlePayTransaction(tx.id, PaymentMethod.CASH); }} className="p-2 bg-green-600 text-white rounded-lg hover:bg-green-700 shadow-sm" title="Dar Baixa (Dinheiro)"><CashIcon className="w-4 h-4" /></button>
