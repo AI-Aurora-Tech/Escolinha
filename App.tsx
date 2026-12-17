@@ -16,6 +16,7 @@ import { AICoachPage } from './pages/AICoachPage';
 import { RSVPPage } from './src/pages/RSVPPage';
 import LogsPage from './src/pages/LogsPage';
 import { Student, Group, Plan, Transaction, Activity, User, UserRole, PaymentStatus, TransactionType, PaymentMethod, Occurrence } from './types';
+import { tuitionDueDate } from './utils/businessDays';
 import { supabase } from './lib/supabaseClient';
 import { Menu, Loader2 } from 'lucide-react';
 import { sendZApiMessage } from './services/zapiService';
@@ -120,6 +121,10 @@ const isBolsistaPlan = (plan?: Plan | null) =>
 
 // Monta as parcelas de mensalidade de um aluno para os meses [fromMonth..toMonth] do ano,
 // pulando os meses que já possuem mensalidade lançada (evita duplicidade).
+// Desconto do plano só vale quando é menor que o valor integral.
+const planDiscount = (plan: Plan) =>
+  plan.discountPrice && plan.discountPrice > 0 && plan.discountPrice < plan.price ? plan.discountPrice : null;
+
 const buildTuitionPayloads = (
   student: Student,
   plan: Plan,
@@ -138,13 +143,16 @@ const buildTuitionPayloads = (
       (t.date || '').startsWith(`${yearStr}-${monthStr}`)
     );
     if (alreadyExists) continue;
-    const dueDay = plan.dueDay || 10;
+    // Vencimento: dia do plano em todos os meses; se cair em fim de semana/feriado, próximo dia útil.
+    const discount = planDiscount(plan);
     payloads.push({
       description: `Mensalidade (${student.name}) ${monthStr}/${yearStr}`,
       category: 'Mensalidade',
-      amount: plan.price,
+      // Com desconto: cobra o valor com desconto até o vencimento; depois passa para o integral.
+      amount: discount ?? plan.price,
+      ...(discount ? { full_amount: plan.price, discount_amount: discount } : {}),
       type: TransactionType.INCOME,
-      date: `${yearStr}-${monthStr}-${String(dueDay).padStart(2, '0')}`,
+      date: tuitionDueDate(year, m, plan.dueDay || 10),
       status: PaymentStatus.PENDING,
       student_id: student.id,
       plan_id: student.planId,
@@ -302,7 +310,7 @@ const AppContent: React.FC = () => {
     // Planos
     try {
         const plansData = await selectWithRetry('planos', () => supabase.from('plans').select('*'));
-        setPlans(plansData.map((p: any) => ({ id: p.id, name: p.name, price: Number(p.price), dueDay: p.due_day, description: p.description })));
+        setPlans(plansData.map((p: any) => ({ id: p.id, name: p.name, price: Number(p.price), discountPrice: p.discount_price != null ? Number(p.discount_price) : undefined, dueDay: p.due_day, description: p.description })));
     } catch (e: any) { errors.push(e.message); }
 
     // Ocorrências
@@ -361,8 +369,12 @@ const AppContent: React.FC = () => {
             externalReference: t.external_reference,
             preferenceId: t.preference_id,
             recurrence: t.recurrence || 'NONE',
+            fullAmount: t.full_amount != null ? Number(t.full_amount) : undefined,
+            discountAmount: t.discount_amount != null ? Number(t.discount_amount) : undefined,
             createdAt: t.created_at
         } as Transaction)));
+        // Mensalidades com desconto que venceram sem pagamento passam a valer o valor integral.
+        if (currentUser?.role !== UserRole.RESPONSAVEL) void applyLateFullAmounts(transactionsData);
     } catch (e: any) { errors.push(e.message); }
 
     // Usuários do sistema
@@ -441,11 +453,28 @@ const AppContent: React.FC = () => {
     return rows.map((r: any) => ({ id: r.id, studentId: r.student_id, date: r.date, status: r.status, category: r.category } as Transaction));
   };
 
+  // Depois do vencimento (dia útil), a mensalidade em aberto passa do valor com desconto para o integral.
+  const applyLateFullAmounts = async (rows: any[]) => {
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+    const late = rows.filter(t => t.status === PaymentStatus.PENDING && t.full_amount != null && t.date < today && Number(t.amount) !== Number(t.full_amount));
+    if (!late.length) return;
+    await Promise.all(late.map(t => supabase.from('transactions').update({ amount: Number(t.full_amount) }).eq('id', t.id).eq('status', PaymentStatus.PENDING)));
+    const ids = new Map(late.map(t => [t.id, Number(t.full_amount)]));
+    setTransactions(prev => prev.map(tx => (ids.has(tx.id) ? { ...tx, amount: ids.get(tx.id)! } : tx)));
+  };
+
   // Insere mensalidades tolerando conflitos: tenta em lote e, se falhar, uma a uma ignorando duplicatas.
   const insertTuitions = async (payloads: any[]) => {
     if (payloads.length === 0) return;
-    const { error } = await supabase.from('transactions').insert(payloads);
+    let { error } = await supabase.from('transactions').insert(payloads);
     if (!error) return;
+    // Banco sem as colunas de desconto (add_plan_discount.sql não executado): grava sem elas.
+    if (/full_amount|discount_amount/i.test(error.message || '')) {
+      alert('Para gravar o desconto das mensalidades, execute uma vez o arquivo add_plan_discount.sql no SQL Editor do Supabase. As mensalidades foram geradas sem o desconto.');
+      payloads = payloads.map(({ full_amount, discount_amount, ...rest }) => ({ ...rest, amount: full_amount ?? rest.amount }));
+      ({ error } = await supabase.from('transactions').insert(payloads));
+      if (!error) return;
+    }
     for (const p of payloads) {
       const { error: e } = await supabase.from('transactions').insert([p]);
       if (e && !/duplicate|unique|conflict/i.test(e.message || '')) {
@@ -771,12 +800,27 @@ const AppContent: React.FC = () => {
     } catch (err: any) { alert(`Erro: ${err.message}`); } finally { setIsLoading(false); }
   };
 
+  // discount_price só é enviado quando usado (funciona antes de rodar add_plan_discount.sql).
+  const planPayload = (p: Omit<Plan, 'id'>, hadDiscount = false) => ({
+      name: p.name, price: p.price, due_day: p.dueDay, description: p.description,
+      ...(p.discountPrice || hadDiscount ? { discount_price: p.discountPrice || null } : {}),
+  });
+  const planSaveError = (error: any) => {
+      if (!error) return false;
+      alert(/discount_price/i.test(error.message || '')
+          ? 'Para salvar o valor com desconto, execute uma vez o arquivo add_plan_discount.sql no SQL Editor do Supabase.'
+          : `Erro ao salvar o plano: ${error.message}`);
+      return true;
+  };
   const handleAddPlan = async (p: Omit<Plan, 'id'>) => {
-      await supabase.from('plans').insert([{ name: p.name, price: p.price, due_day: p.dueDay, description: p.description }]);
+      const { error } = await supabase.from('plans').insert([planPayload(p)]);
+      planSaveError(error);
       await fetchData(true);
   };
   const handleUpdatePlan = async (p: Plan) => {
-      await supabase.from('plans').update({ name: p.name, price: p.price, due_day: p.dueDay, description: p.description }).eq('id', p.id);
+      const hadDiscount = !!plans.find(x => x.id === p.id)?.discountPrice;
+      const { error } = await supabase.from('plans').update(planPayload(p, hadDiscount)).eq('id', p.id);
+      planSaveError(error);
       await fetchData(true);
   };
   const handleDeletePlan = async (id: string) => {
@@ -906,6 +950,16 @@ const AppContent: React.FC = () => {
               alert(`Não foi possível salvar: este aluno já possui outra cobrança com a descrição exatamente igual ("${targetDescription}"). Altere a descrição ou ajuste a cobrança existente.`);
               return;
           }
+      }
+
+      // Mensalidade com desconto baixada pelos botões de pagamento (sem valor informado):
+      // pago até o vencimento → valor com desconto; depois → valor integral.
+      const txBefore = transactions.find(tx => tx.id === t.id);
+      if (t.status === PaymentStatus.PAID && txBefore?.status !== PaymentStatus.PAID && t.amount === undefined
+          && txBefore?.fullAmount != null && txBefore?.discountAmount != null) {
+          const payDay = t.paymentDate || new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+          t = { ...t, amount: payDay <= txBefore.date ? txBefore.discountAmount : txBefore.fullAmount };
+          payload.amount = t.amount;
       }
 
       // Optimistic update
