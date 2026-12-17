@@ -678,7 +678,7 @@ Equipe Garotos do Martinica 🏆`;
           }
       }
 
-      let message = `Olá *${studentForm.guardian.name}*, somos da *Garotos do Martinica*. ⚽\n\nConstatamos a pendência: *${tx.description}*\nVencimento: ${formatDate(tx.date)}\nValor: *R$ ${tx.amount.toFixed(2)}*`;
+      let message = `Olá *${studentForm.guardian.name}*, somos da *Garotos do Martinica*. ⚽\n\nConstatamos a pendência: *${tx.description}*\nVencimento: ${formatDate(tx.date)}\nValor: *R$ ${tx.amount.toFixed(2)}*${tx.fullAmount != null && tx.discountAmount != null && tx.date >= todayStr ? ` (pagando até o vencimento; depois R$ ${tx.fullAmount.toFixed(2)})` : ''}`;
       
       message += `\n\n*Pagamento via PIX (Chave Celular):* 11987019721\nNome: CLUBE DESPORTIVO MUNICIPAL JARDIM MARTINICA`;
 
@@ -1785,7 +1785,7 @@ Equipe Garotos do Martinica 🏆`;
                                              </div>
                                          </div>
                                          <div className="flex items-center justify-between sm:justify-end w-full sm:w-auto gap-4 pl-14 sm:pl-0">
-                                              <div className={`font-black text-lg shrink-0 ${isCancelled ? 'text-gray-400 line-through' : 'text-gray-800'}`}>R$ {tx.amount.toFixed(2)}</div>
+                                              <div className={`font-black text-lg shrink-0 text-right ${isCancelled ? 'text-gray-400 line-through' : 'text-gray-800'}`}>R$ {tx.amount.toFixed(2)}{tx.fullAmount != null && tx.discountAmount != null && tx.status === PaymentStatus.PENDING && tx.date >= todayStr && <span className="block text-[10px] font-bold text-gray-400">R$ {tx.fullAmount.toFixed(2)} após o vencimento</span>}</div>
                                               {!isGuardian && tx.status === PaymentStatus.PENDING && (
                                                   <div className="flex items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shrink-0">
                                                       <button onClick={(e) => { e.stopPropagation(); handlePayTransaction(tx.id, PaymentMethod.CASH); }} className="p-2 bg-green-600 text-white rounded-lg hover:bg-green-700 shadow-sm" title="Dar Baixa (Dinheiro)"><CashIcon className="w-4 h-4" /></button>

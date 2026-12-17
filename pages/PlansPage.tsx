@@ -33,6 +33,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({ plans, students, onAddPlan
   const initialFormState = {
     name: '',
     price: 0,
+    discountPrice: 0,
     dueDay: 10,
     description: ''
   };
@@ -50,6 +51,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({ plans, students, onAddPlan
     setForm({
         name: plan.name,
         price: plan.price,
+        discountPrice: plan.discountPrice || 0,
         dueDay: plan.dueDay || 10,
         description: plan.description || ''
     });
@@ -58,10 +60,14 @@ export const PlansPage: React.FC<PlansPageProps> = ({ plans, students, onAddPlan
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (form.discountPrice && form.discountPrice >= form.price) {
+        alert('O valor com desconto precisa ser menor que o valor integral (ou deixe em branco para não ter desconto).');
+        return;
+    }
     if (editingId) {
-        onUpdatePlan({ ...form, id: editingId });
+        onUpdatePlan({ ...form, discountPrice: form.discountPrice || undefined, id: editingId });
     } else {
-        onAddPlan(form);
+        onAddPlan({ ...form, discountPrice: form.discountPrice || undefined });
     }
     setIsModalOpen(false);
   };
@@ -93,7 +99,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({ plans, students, onAddPlan
                     <th className="px-6 py-4 text-xs font-semibold text-gray-500 uppercase tracking-wider">Nome do Plano</th>
                     <th className="px-6 py-4 text-xs font-semibold text-gray-500 uppercase tracking-wider">Vencimento</th>
                     <th className="px-6 py-4 text-xs font-semibold text-gray-500 uppercase tracking-wider">Observações</th>
-                    <th className="px-6 py-4 text-xs font-semibold text-gray-500 uppercase tracking-wider">Valor Mensal</th>
+                    <th className="px-6 py-4 text-xs font-semibold text-gray-500 uppercase tracking-wider">Valor Integral / Com Desconto</th>
                     <th className="px-6 py-4 text-xs font-semibold text-gray-500 uppercase tracking-wider">Alunos Ativos</th>
                     <th className="px-6 py-4 text-xs font-semibold text-gray-500 uppercase tracking-wider text-right">Ações</th>
                 </tr>
@@ -113,12 +119,18 @@ export const PlansPage: React.FC<PlansPageProps> = ({ plans, students, onAddPlan
                         </td>
                         <td className="px-6 py-4 text-sm text-gray-600">
                             Dia {plan.dueDay}
+                            <span className="block text-[11px] text-gray-400">ou próximo dia útil</span>
                         </td>
                         <td className="px-6 py-4 text-sm text-gray-500 max-w-xs truncate">
                             {plan.description || '-'}
                         </td>
-                        <td className="px-6 py-4 font-bold text-gray-900">
-                            R$ {plan.price.toFixed(2)}
+                        <td className="px-6 py-4">
+                            <span className="font-bold text-gray-900 block">R$ {plan.price.toFixed(2)}</span>
+                            {plan.discountPrice && plan.discountPrice < plan.price ? (
+                                <span className="text-xs font-bold text-green-700 block">R$ {plan.discountPrice.toFixed(2)} até o vencimento</span>
+                            ) : (
+                                <span className="text-xs text-gray-400 block">sem desconto</span>
+                            )}
                         </td>
                         <td className="px-6 py-4">
                             <div className="flex items-center gap-2 text-sm">
@@ -177,15 +189,27 @@ export const PlansPage: React.FC<PlansPageProps> = ({ plans, students, onAddPlan
                     </div>
                     <div className="grid grid-cols-2 gap-4">
                         <div>
-                            <label className="block text-sm font-medium text-gray-700 mb-1">Valor Mensal (R$)</label>
+                            <label className="block text-sm font-medium text-gray-700 mb-1">Valor Integral (R$)</label>
                             <input required type="number" min="0" step="0.01" className="w-full border rounded-lg p-2.5 focus:ring-2 focus:ring-primary-500 outline-none" 
-                                value={form.price} onChange={e => setForm({...form, price: parseFloat(e.target.value)})} />
+                                value={form.price} onChange={e => setForm({...form, price: parseFloat(e.target.value) || 0})} />
                         </div>
                         <div>
-                            <label className="block text-sm font-medium text-gray-700 mb-1">Dia de Vencimento</label>
-                            <input required type="number" min="1" max="31" className="w-full border rounded-lg p-2.5 focus:ring-2 focus:ring-primary-500 outline-none" 
-                                value={form.dueDay} onChange={e => setForm({...form, dueDay: parseInt(e.target.value)})} />
+                            <label className="block text-sm font-medium text-gray-700 mb-1">Com Desconto (R$)</label>
+                            <input type="number" min="0" step="0.01" className="w-full border rounded-lg p-2.5 focus:ring-2 focus:ring-green-500 outline-none" 
+                                placeholder="Opcional"
+                                value={form.discountPrice || ''} onChange={e => setForm({...form, discountPrice: parseFloat(e.target.value) || 0})} />
                         </div>
+                    </div>
+                    {form.discountPrice > 0 && form.price > 0 && form.discountPrice < form.price && (
+                        <p className="text-xs bg-green-50 border border-green-100 text-green-800 rounded-lg p-2">
+                            Pago até o vencimento: <strong>R$ {form.discountPrice.toFixed(2)}</strong> ({Math.round((1 - form.discountPrice / form.price) * 1000) / 10}% de desconto). Depois do vencimento: <strong>R$ {form.price.toFixed(2)}</strong>.
+                        </p>
+                    )}
+                    <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">Dia de Vencimento</label>
+                        <input required type="number" min="1" max="31" className="w-full border rounded-lg p-2.5 focus:ring-2 focus:ring-primary-500 outline-none" 
+                            value={form.dueDay} onChange={e => setForm({...form, dueDay: parseInt(e.target.value)})} />
+                        <p className="mt-1 text-[11px] text-gray-500">Vale para todos os meses. Se cair em fim de semana ou feriado nacional, vence no próximo dia útil. Só afeta mensalidades novas.</p>
                     </div>
                     <div>
                         <label className="block text-sm font-medium text-gray-700 mb-1">Observação</label>

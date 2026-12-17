@@ -31,7 +31,8 @@ export enum PaymentMethod {
 export interface Plan {
   id: string;
   name: string;
-  price: number;
+  price: number;          // valor integral
+  discountPrice?: number; // valor com desconto se pago até o vencimento (opcional)
   dueDay: number; 
   description?: string; 
 }
@@ -201,6 +202,8 @@ export interface Transaction {
   externalReference?: string; 
   preferenceId?: string; 
   recurrence?: 'NONE' | 'MONTHLY'; // Novo campo
+  fullAmount?: number;     // mensalidade com desconto: valor integral (vale após o vencimento)
+  discountAmount?: number; // mensalidade com desconto: valor se pago até o vencimento
   createdAt?: string;
 }
 
