@@ -448,12 +448,12 @@ const AppContent: React.FC = () => {
     if (studentIds.length === 0) return [];
     const rows = await selectWithRetry('mensalidades existentes', () =>
       supabase.from('transactions')
-        .select('id,student_id,date,status,category')
+        .select('id,student_id,date,status,category,plan_id')
         .eq('category', 'Mensalidade')
         .in('student_id', studentIds)
         .gte('date', `${year}-01-01`)
         .lte('date', `${year}-12-31`));
-    return rows.map((r: any) => ({ id: r.id, studentId: r.student_id, date: r.date, status: r.status, category: r.category } as Transaction));
+    return rows.map((r: any) => ({ id: r.id, studentId: r.student_id, date: r.date, status: r.status, category: r.category, planId: r.plan_id } as Transaction));
   };
 
   // PIX gerados no portal (últimos 3 dias) com cobranças ainda em aberto: se o Mercado Pago já
@@ -473,6 +473,21 @@ const AppContent: React.FC = () => {
     await Promise.all(late.map(t => supabase.from('transactions').update({ amount: Number(t.full_amount) }).eq('id', t.id).eq('status', PaymentStatus.PENDING)));
     const ids = new Map(late.map(t => [t.id, Number(t.full_amount)]));
     setTransactions(prev => prev.map(tx => (ids.has(tx.id) ? { ...tx, amount: ids.get(tx.id)! } : tx)));
+  };
+
+  // Ajusta uma mensalidade (em aberto ou cancelada) para o plano informado: vencimento em dia útil,
+  // valor (com desconto até o vencimento, se houver) e plano; volta para "em aberto".
+  const updateTuitionToPlan = async (txId: string, plan: Plan, planId: string, year: number, month: number) => {
+    const discount = planDiscount(plan);
+    const base = { status: PaymentStatus.PENDING, date: tuitionDueDate(year, month, plan.dueDay || 10), amount: discount ?? plan.price, plan_id: safeId(planId) };
+    const { error } = await supabase.from('transactions')
+      .update({ ...base, full_amount: discount ? plan.price : null, discount_amount: discount ?? null }).eq('id', txId);
+    // Banco sem as colunas de desconto (add_plan_discount.sql não executado): grava o valor integral.
+    if (error && /full_amount|discount_amount/i.test(error.message || '')) {
+      await supabase.from('transactions').update({ ...base, amount: plan.price }).eq('id', txId);
+    } else if (error) {
+      console.warn('Erro ao ajustar mensalidade ao novo plano:', error.message);
+    }
   };
 
   // Insere mensalidades tolerando conflitos: tenta em lote e, se falhar, uma a uma ignorando duplicatas.
@@ -772,17 +787,19 @@ const AppContent: React.FC = () => {
                 // Fonte da verdade vem do BANCO (não do estado local), para não duplicar.
                 const yearTx = await fetchExistingTuitions([student.id], currentYear);
 
-                // Reativa parcelas totalmente canceladas dos meses [fromMonth..dez].
-                const toReactivate: string[] = [];
+                // Meses [fromMonth..dez]: reativa a parcela cancelada e ajusta as que ainda estão em aberto
+                // para o plano ATUAL do aluno (vencimento, valor e desconto do novo plano).
+                // Parcelas já pagas não são alteradas.
                 for (let m = fromMonth; m <= 12; m++) {
                     const mm = String(m).padStart(2, '0');
                     const inMonth = yearTx.filter(t => (t.date || '').slice(5, 7) === mm);
                     if (inMonth.length === 0) continue; // será criada abaixo
-                    const hasActive = inMonth.some(t => t.status !== PaymentStatus.CANCELLED);
-                    if (!hasActive) toReactivate.push(inMonth[0].id);
-                }
-                if (toReactivate.length > 0) {
-                    await supabase.from('transactions').update({ status: PaymentStatus.PENDING }).in('id', toReactivate);
+                    const active = inMonth.filter(t => t.status !== PaymentStatus.CANCELLED);
+                    const target = active.length === 0
+                        ? inMonth[0]                                              // só canceladas: reativa uma
+                        : active.find(t => t.status === PaymentStatus.PENDING && (t.planId !== student.planId || t.date !== tuitionDueDate(currentYear, m, plan.dueDay || 10)));
+                    if (!target) continue;
+                    await updateTuitionToPlan(target.id, plan, student.planId, currentYear, m);
                     reactivationChanged = true;
                 }
 
