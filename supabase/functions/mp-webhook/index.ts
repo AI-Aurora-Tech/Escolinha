@@ -57,7 +57,7 @@ serve(async (req) => {
     if (paymentData.status === "approved" && paymentData.external_reference) {
       // Atualiza apenas as transações que ainda não estavam pagas: o MP reenvia
       // notificações do mesmo pagamento, e assim o aviso não é enviado em duplicidade.
-      const { data: updatedTxs, error: updateError } = await supabase
+      let { data: updatedTxs, error: updateError } = await supabase
         .from("transactions")
         .update({ 
           status: "PAID", 
@@ -71,6 +71,20 @@ serve(async (req) => {
         console.error("Erro ao atualizar transação:", updateError);
         throw updateError;
       }
+
+      // PIX do portal do responsável: várias cobranças ligadas pela coluna pix_ref.
+      const { data: pixTxs, error: pixError } = await supabase
+        .from("transactions")
+        .update({
+          status: "PAID",
+          payment_method: "PIX_MERCADO_PAGO",
+          payment_date: new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
+        })
+        .eq("pix_ref", paymentData.external_reference)
+        .neq("status", "PAID")
+        .select();
+      if (pixError) console.warn("pix_ref indisponível (rode add_pix_ref.sql):", pixError.message);
+      if (pixTxs && pixTxs.length) updatedTxs = [...(updatedTxs || []), ...pixTxs];
 
       // 3. Enviar aviso via WhatsApp (Evolution API) para cada transação baixada
       if (updatedTxs && updatedTxs.length > 0) {

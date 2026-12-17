@@ -65,12 +65,20 @@ async function startServer() {
                 console.log(`[MP Webhook] Pagamento: ${paymentData.status} | Ref: ${paymentData.external_reference}`);
                 
                 if (paymentData.status === 'approved' && paymentData.external_reference) {
-                    const { data: updated } = await supabase
+                    const { data: updatedRef } = await supabase
                         .from('transactions')
                         .update({ status: PaymentStatus.PAID, payment_date: new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }) })
                         .eq('external_reference', paymentData.external_reference)
                         .neq('status', PaymentStatus.PAID)
                         .select();
+                    // PIX do portal do responsável: várias cobranças ligadas pela coluna pix_ref.
+                    const { data: updatedPix } = await supabase
+                        .from('transactions')
+                        .update({ status: PaymentStatus.PAID, payment_method: 'PIX_MERCADO_PAGO', payment_date: new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }) })
+                        .eq('pix_ref', paymentData.external_reference)
+                        .neq('status', PaymentStatus.PAID)
+                        .select();
+                    const updated = [...(updatedRef || []), ...(updatedPix || [])];
                     
                     if (updated && updated.length > 0) {
                         console.log('[MP Webhook] Baixa realizada com sucesso.');

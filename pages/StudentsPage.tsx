@@ -7,6 +7,8 @@ import { Search, Plus, Phone, User as UserIcon, Edit, Camera, X, CheckSquare, Sq
 import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { supabase } from '../lib/supabaseClient';
+import { effectiveAmount, newPixRef, todaySP, isPixApproved, settlePixRef } from '../services/pixCharge';
 import { createPixPayment, createMPPreference } from '../services/mercadoPago';
 import { sendZApiMessage, sendZApiPoll } from '../services/zapiService';
 import ReactMarkdown from 'react-markdown';
@@ -89,7 +91,8 @@ export const StudentsPage: React.FC<StudentsPageProps> = ({ students, groups, pl
   const [showEvaluateModal, setShowEvaluateModal] = useState(false);
   const [evalData, setEvalData] = useState<any>(null);
   const [pixLoading, setPixLoading] = useState(false);
-  const [pixData, setPixData] = useState<{ qrCode: string; qrCodeBase64: string; id: number } | null>(null);
+  const [pixData, setPixData] = useState<{ qrCode: string; qrCodeBase64: string; id: number; externalReference: string; total: number; items: { description: string; amount: number }[] } | null>(null);
+  const [pixPaid, setPixPaid] = useState(false);
   const [pixTxIds, setPixTxIds] = useState<string[]>([]);
   
   const [isGenerating, setIsGenerating] = useState(false);
@@ -225,34 +228,22 @@ Equipe Garotos do Martinica 🏆`;
               const tx = transactions.find(t => t.id === id);
               return tx?.status === PaymentStatus.PAID;
           });
-          if (allPaid) {
-              confirmPixPaymentSuccess();
-          }
+          if (allPaid) setPixPaid(true);
       }
   }, [transactions, showPixModal, pixTxIds]);
 
-  // Polling para verificar status do pagamento (contorna o erro 302 do webhook no ambiente de preview)
+  // Enquanto o QR Code está aberto, confere no Mercado Pago a cada 5s e dá baixa assim que for pago.
   useEffect(() => {
-    let interval: any;
-    const pixDataTyped = pixData as any;
-    if (showPixModal && pixDataTyped?.externalReference && !pixLoading) {
-      interval = setInterval(async () => {
-        try {
-          const res = await fetch(`/api/payment-status/${pixDataTyped.externalReference}`);
-          if (res.ok) {
-            const data = await res.json();
-            if (data.status === 'approved') {
-              // O próprio endpoint já atualiza o Supabase, o useEffect acima cuidará de fechar o modal
-              console.log("Pagamento aprovado detectado via polling!");
-            }
-          }
-        } catch (e) {
-          console.error("Erro no polling:", e);
-        }
-      }, 5000); // Verifica a cada 5 segundos
-    }
-    return () => { if (interval) clearInterval(interval); };
-  }, [showPixModal, pixData, pixLoading]);
+    if (!showPixModal || !pixData?.externalReference || pixLoading || pixPaid) return;
+    const ref = pixData.externalReference;
+    const interval = setInterval(async () => {
+      if (await isPixApproved(ref)) {
+        await settlePixRef(ref);
+        setPixPaid(true);
+      }
+    }, 5000);
+    return () => clearInterval(interval);
+  }, [showPixModal, pixData, pixLoading, pixPaid]);
 
   const calculateAge = (birthDateString: string) => {
     if (!birthDateString) return 0;
@@ -975,52 +966,63 @@ Equipe Garotos do Martinica 🏆`;
       const next = new Set(selectedFinanceIds); if (next.has(id)) next.delete(id); else next.add(id); setSelectedFinanceIds(next);
   };
 
+  // PIX do Mercado Pago para uma ou várias cobranças em aberto (vencidas ou a vencer).
   const initiatePixPayment = async (txId?: string) => {
-      let amount = 0; let description = ''; let externalRef = ''; const idsToPay: string[] = [];
-      if (txId) { const tx = transactions.find(t => t.id === txId); if (!tx) return; amount = tx.amount; description = tx.description; externalRef = tx.externalReference || crypto.randomUUID(); idsToPay.push(txId); } 
-      else if (selectedFinanceIds.size > 0) { const sel = transactions.filter(t => selectedFinanceIds.has(t.id)); amount = sel.reduce((a, t) => a + t.amount, 0); description = `Combo ${sel.length} mensalidades`; externalRef = `combo_${Date.now()}`; sel.forEach(t => idsToPay.push(t.id)); } 
-      else return;
-      
+      const ids = txId ? [txId] : Array.from(selectedFinanceIds);
+      const sel = transactions.filter(t => ids.includes(t.id) && t.status === PaymentStatus.PENDING && t.type === TransactionType.INCOME);
+      if (!sel.length) return;
+
       const cleanedCpf = (studentForm.guardian.cpf || '').replace(/\D/g, '');
-      if (cleanedCpf.length !== 11) { 
-          alert("CPF inválido ou não informado para o responsável. A geração do PIX exige um CPF válido com 11 dígitos nas configurações do atleta."); 
-          return; 
+      if (cleanedCpf.length !== 11) {
+          alert("Para gerar o PIX é preciso o CPF do responsável (11 dígitos) no cadastro do atleta. Fale com a escolinha para completar o cadastro.");
+          return;
       }
-      
-      setPixLoading(true); setShowPixModal(true); setPixData(null); setPixTxIds(idsToPay);
-      
+
+      setPixLoading(true); setShowPixModal(true); setPixData(null); setPixPaid(false); setPixTxIds(sel.map(t => t.id));
       try {
-          const result = await createPixPayment({ 
-              title: description, 
-              price: amount, 
-              externalReference: externalRef, 
-              payer: { 
-                  name: studentForm.guardian.name, 
-                  email: studentForm.guardian.email, 
-                  phone: studentForm.guardian.phone, 
-                  identification: { type: 'CPF', number: cleanedCpf } 
-              } 
-          });
-          
-          if (result) { 
-              setPixData(result); 
-              for (const id of idsToPay) {
-                  onUpdateTransaction({ id, externalReference: externalRef });
-              }
-          } 
-          else { 
-              alert("Erro ao gerar QR Code. Certifique-se de que o CPF do responsável está correto e o Access Token nas configurações financeiras é válido."); 
-              setShowPixModal(false); 
+          const today = todaySP();
+          // Mensalidade com desconto: até o vencimento vale o desconto; depois, o valor integral.
+          for (const t of sel) {
+              const eff = effectiveAmount(t, today);
+              if (Math.abs(eff - t.amount) > 0.001) await supabase.from('transactions').update({ amount: eff }).eq('id', t.id);
           }
-      } catch (error) { 
-          alert("Erro de comunicação com Mercado Pago."); 
-          setShowPixModal(false); 
-      } finally { 
-          setPixLoading(false); 
+          const amount = sel.reduce((a, t) => a + effectiveAmount(t, today), 0);
+          const ref = newPixRef();
+          // Liga as cobranças escolhidas ao código PIX (sem mexer na referência original da cobrança).
+          const { error: linkError } = await supabase.from('transactions').update({ pix_ref: ref }).in('id', sel.map(t => t.id));
+          if (linkError) {
+              alert(/pix_ref/i.test(linkError.message || '')
+                  ? 'O pagamento por PIX ainda não foi ativado. Peça à escolinha para executar o arquivo add_pix_ref.sql no Supabase.'
+                  : `Não foi possível preparar o pagamento: ${linkError.message}`);
+              setShowPixModal(false);
+              return;
+          }
+          const description = sel.length === 1 ? sel[0].description : `${sel.length} cobranças - ${studentForm.name}`;
+          const result = await createPixPayment({
+              title: description,
+              price: Number(amount.toFixed(2)),
+              externalReference: ref,
+              payer: {
+                  name: studentForm.guardian.name,
+                  email: studentForm.guardian.email,
+                  phone: studentForm.guardian.phone,
+                  identification: { type: 'CPF', number: cleanedCpf }
+              }
+          });
+          if (result) setPixData({ ...result, total: amount, items: sel.map(t => ({ description: t.description, amount: effectiveAmount(t, today) })) });
+          else {
+              alert("Não foi possível gerar o PIX agora. Confira o CPF do responsável e tente novamente.");
+              setShowPixModal(false);
+          }
+      } catch (error) {
+          alert("Erro de comunicação com o Mercado Pago. Tente novamente.");
+          setShowPixModal(false);
+      } finally {
+          setPixLoading(false);
       }
   };
-  
-  const confirmPixPaymentSuccess = () => { setSelectedFinanceIds(new Set()); setShowPixModal(false); setPixData(null); setPixTxIds([]); };
+
+  const confirmPixPaymentSuccess = () => { setSelectedFinanceIds(new Set()); setShowPixModal(false); setPixData(null); setPixTxIds([]); setPixPaid(false); };
   const copyPixCode = () => { if (pixData?.qrCode) { navigator.clipboard.writeText(pixData.qrCode); alert("Código PIX Copiado!"); } };
 
   const studentTransactions = useMemo(() => {
@@ -1030,7 +1032,7 @@ Equipe Garotos do Martinica 🏆`;
     console.log(`Student ${editingId} has ${txs.length} transactions`);
     return txs;
   }, [transactions, editingId]);
-  const selectedTotal = studentTransactions.filter(t => selectedFinanceIds.has(t.id)).reduce((acc, t) => acc + t.amount, 0);
+  const selectedTotal = studentTransactions.filter(t => selectedFinanceIds.has(t.id)).reduce((acc, t) => acc + effectiveAmount(t, todayStr), 0);
 
   const studentActivities = activities.filter(a => editingId && (a.groupId && (studentForm.groupIds || []).includes(a.groupId) || a.participants?.includes(editingId) || a.attendance?.includes(editingId))).sort((a, b) => new Date(b.date + 'T' + b.startTime).getTime() - new Date(a.date).getTime());
 
@@ -1730,7 +1732,7 @@ Equipe Garotos do Martinica 🏆`;
                         {selectedFinanceIds.size > 0 && (
                             <div className="space-y-3">
                                 <button onClick={() => initiatePixPayment()} disabled={pixLoading} className="w-full py-4 bg-primary-600 hover:bg-primary-700 text-white rounded-xl font-black shadow-lg shadow-primary-200 transition-all flex items-center justify-center gap-3">
-                                    {pixLoading ? <Loader2 className="animate-spin w-5 h-5" /> : <QrCode className="w-6 h-6" />} PAGAR COM PIX
+                                    {pixLoading ? <Loader2 className="animate-spin w-5 h-5" /> : <QrCode className="w-6 h-6" />} PAGAR {selectedFinanceIds.size} COM PIX (R$ {selectedTotal.toFixed(2)})
                                 </button>
                                 {!isGuardian && (
                                     <button onClick={(e) => sendBatchSelectedCharges(e)} className="w-full py-3 bg-green-600 hover:bg-green-700 text-white rounded-xl font-black shadow-lg shadow-green-200 transition-all flex items-center justify-center gap-2">
@@ -1757,7 +1759,7 @@ Equipe Garotos do Martinica 🏆`;
                                  const isCancelled = tx.status === PaymentStatus.CANCELLED;
                                  const isSelected = selectedFinanceIds.has(tx.id);
                                  return (
-                                     <div key={tx.id} onClick={() => tx.status === PaymentStatus.PENDING && toggleFinanceSelection(tx.id)} className={`group relative flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl border transition-all cursor-pointer ${tx.status === PaymentStatus.PAID || isCancelled ? 'bg-gray-50 opacity-70' : isSelected ? 'bg-primary-50 border-primary-500 ring-2 ring-primary-500/20' : isOverdue ? 'bg-red-50 border-red-200' : 'bg-white hover:border-primary-300'}`}>
+                                     <div key={tx.id} onClick={() => tx.status === PaymentStatus.PENDING && tx.type === TransactionType.INCOME && toggleFinanceSelection(tx.id)} className={`group relative flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl border transition-all cursor-pointer ${tx.status === PaymentStatus.PAID || isCancelled ? 'bg-gray-50 opacity-70' : isSelected ? 'bg-primary-50 border-primary-500 ring-2 ring-primary-500/20' : isOverdue ? 'bg-red-50 border-red-200' : 'bg-white hover:border-primary-300'}`}>
                                          <div className="flex items-start sm:items-center gap-4 w-full sm:w-auto overflow-hidden">
                                              <div className={`p-2 rounded-lg shrink-0 ${tx.status === PaymentStatus.PAID ? 'bg-green-100 text-green-600' : isCancelled ? 'bg-gray-200 text-gray-400' : 'bg-gray-100 text-gray-400'}`}>
                                                  {isSelected ? <CheckSquare className="w-6 h-6 text-primary-600" /> : tx.status === PaymentStatus.PAID ? <CheckCircle className="w-6 h-6" /> : isCancelled ? <XCircle className="w-6 h-6" /> : <Square className="w-6 h-6" />}
@@ -1794,8 +1796,8 @@ Equipe Garotos do Martinica 🏆`;
                                                       <button onClick={(e) => { e.stopPropagation(); handleCancelTransaction(tx); }} className="p-2 bg-gray-200 text-gray-600 rounded-lg hover:bg-gray-300" title="Cancelar Cobrança"><Ban className="w-4 h-4" /></button>
                                                   </div>
                                               )}
-                                              {tx.status === PaymentStatus.PENDING && isGuardian && tx.paymentLink && (
-                                                  <button onClick={(e) => { e.stopPropagation(); copyPixCode(); }} className="p-2 bg-primary-50 text-primary-600 rounded-lg hover:bg-primary-100 border border-primary-200 shrink-0" title="Pagar agora"><QrCode className="w-4 h-4" /></button>
+                                              {tx.status === PaymentStatus.PENDING && isGuardian && tx.type === TransactionType.INCOME && (
+                                                  <button onClick={(e) => { e.stopPropagation(); initiatePixPayment(tx.id); }} className="px-3 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 shrink-0 flex items-center gap-1 text-xs font-black" title="Pagar só esta cobrança com PIX"><QrCode className="w-4 h-4" /> PIX</button>
                                               )}
                                          </div>
                                      </div>
@@ -2227,7 +2229,7 @@ Equipe Garotos do Martinica 🏆`;
       {/* MODAL PIX - MERCADO PAGO */}
       {showPixModal && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 backdrop-blur-md p-4">
-             <div className="bg-white rounded-3xl shadow-2xl w-full max-sm overflow-hidden animate-in zoom-in duration-300">
+             <div className="bg-white rounded-3xl shadow-2xl w-full max-w-sm overflow-y-auto animate-in zoom-in duration-300" style={{ maxHeight: 'calc(100dvh - 2rem)' }}>
                 <div className="bg-primary-600 p-6 text-white text-center">
                     <QrCode className="w-12 h-12 mx-auto mb-3 opacity-80" />
                     <h3 className="text-xl font-black uppercase tracking-tighter">Pagamento Instantâneo</h3>
@@ -2235,17 +2237,28 @@ Equipe Garotos do Martinica 🏆`;
                 </div>
                 
                 <div className="p-8 text-center space-y-6">
-                    {pixLoading ? (
+                    {pixPaid ? (
+                        <div className="py-8 flex flex-col items-center gap-3">
+                            <CheckCircle className="w-16 h-16 text-green-500" />
+                            <p className="text-lg font-black text-green-700 uppercase">Pagamento confirmado!</p>
+                            <p className="text-sm text-gray-500">A baixa foi feita automaticamente. Obrigado!</p>
+                            <button onClick={confirmPixPaymentSuccess} className="mt-2 w-full py-3 bg-green-600 text-white rounded-xl font-black hover:bg-green-700">Fechar</button>
+                        </div>
+                    ) : pixLoading ? (
                         <div className="py-12 flex flex-col items-center gap-4"><Loader2 className="w-12 h-12 text-primary-600 animate-spin" /><p className="text-gray-500 font-bold animate-pulse">Gerando seu QR Code...</p></div>
                     ) : pixData ? (
                         <>
+                           <div className="text-left bg-gray-50 rounded-xl border p-3 text-xs space-y-1 max-h-32 overflow-y-auto">
+                               {pixData.items.map((it, i) => (<div key={i} className="flex justify-between gap-2"><span className="truncate text-gray-600">{it.description}</span><span className="font-bold whitespace-nowrap">R$ {it.amount.toFixed(2)}</span></div>))}
+                               <div className="flex justify-between gap-2 border-t pt-1 mt-1 text-sm"><span className="font-black">Total</span><span className="font-black text-primary-600">R$ {pixData.total.toFixed(2)}</span></div>
+                           </div>
                            <div className="relative group mx-auto w-fit p-3 bg-gray-50 rounded-2xl border-2 border-primary-100">
                                <img src={`data:image/jpeg;base64,${pixData.qrCodeBase64}`} alt="QR Code" className="w-56 h-56 mx-auto rounded-lg shadow-sm" />
                                <div className="absolute inset-0 group-hover:bg-primary-600/5 transition-colors pointer-events-none rounded-lg" />
                            </div>
                            <div className="space-y-3">
                                <button onClick={copyPixCode} className="w-full flex items-center justify-center gap-2 bg-gray-900 text-white py-3 rounded-xl font-bold hover:bg-gray-800 transition-all active:scale-95"><Copy className="w-4 h-4" /> Copiar Código PIX</button>
-                               <p className="text-[10px] text-gray-400 font-medium px-4">Após o pagamento, o sistema identificará automaticamente e dará baixa em sua mensalidade em alguns instantes.</p>
+                               <p className="text-[11px] text-gray-500 font-medium px-2 flex items-center justify-center gap-1.5"><Loader2 className="w-3 h-3 animate-spin" /> Aguardando o pagamento... a baixa é automática.</p>
                            </div>
                         </>
                     ) : (
@@ -2254,7 +2267,7 @@ Equipe Garotos do Martinica 🏆`;
                 </div>
                 
                 <div className="p-4 bg-gray-50 border-t flex justify-center">
-                    <button onClick={() => setShowPixModal(false)} className="text-gray-500 font-black text-xs hover:text-gray-700 transition-colors uppercase tracking-widest">Cancelar e Fechar</button>
+                    <button onClick={() => { setShowPixModal(false); setPixPaid(false); }} className="text-gray-500 font-black text-xs hover:text-gray-700 transition-colors uppercase tracking-widest">{pixPaid ? 'Fechar' : 'Fechar (pago depois cai sozinho)'}</button>
                 </div>
              </div>
         </div>
