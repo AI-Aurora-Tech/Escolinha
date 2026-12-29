@@ -1,5 +1,5 @@
 import React from 'react';
-import { LayoutDashboard, Users, Calendar, Wallet, Menu } from 'lucide-react';
+import { LayoutDashboard, Users, Calendar, Wallet, Menu, Trophy } from 'lucide-react';
 import { User, UserRole } from '../types';
 
 interface BottomNavProps {
@@ -13,7 +13,8 @@ export const BottomNav: React.FC<BottomNavProps> = ({ currentUser, currentPage, 
   const navItems = [
     { id: 'dashboard', label: 'Início', icon: LayoutDashboard, roles: [UserRole.ADMIN, UserRole.PROFESSOR, UserRole.RESPONSAVEL] },
     { id: 'schedule', label: 'Agenda', icon: Calendar, roles: [UserRole.ADMIN, UserRole.PROFESSOR, UserRole.RESPONSAVEL] },
-    { id: 'students', label: currentUser.role === UserRole.RESPONSAVEL ? 'Filhos' : 'Alunos', icon: Users, roles: [UserRole.ADMIN, UserRole.PROFESSOR, UserRole.RESPONSAVEL] },
+    { id: 'students', label: currentUser.role === UserRole.RESPONSAVEL ? 'Filhos' : 'Escolinha', icon: Users, roles: [UserRole.ADMIN, UserRole.PROFESSOR, UserRole.RESPONSAVEL] },
+    { id: 'cfa', label: 'CFA', icon: Trophy, roles: [UserRole.ADMIN, UserRole.PROFESSOR] },
     { id: 'finance', label: 'Caixa', icon: Wallet, roles: [UserRole.ADMIN] },
   ];
 

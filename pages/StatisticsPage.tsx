@@ -380,7 +380,7 @@ const GeneralStats: React.FC<GeneralProps> = ({ students, groups, transactions, 
       <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-6 gap-3">
         <Kpi label="Frequência nos treinos" value={g.trainRate.pct == null ? '—' : `${g.trainRate.pct}%`} sub={`${g.trainings} treinos · ${g.trainRate.present} presenças`} tone={g.trainRate.pct == null ? 'default' : g.trainRate.pct >= 75 ? 'good' : g.trainRate.pct >= 50 ? 'warn' : 'bad'} />
         <Kpi label="Frequência nos jogos" value={g.gameRate.pct == null ? '—' : `${g.gameRate.pct}%`} sub={`${g.gameRate.present} de ${g.gameRate.expected} convocações`} tone={g.gameRate.pct == null ? 'default' : g.gameRate.pct >= 75 ? 'good' : g.gameRate.pct >= 50 ? 'warn' : 'bad'} />
-        <Kpi label="Atletas ativos" value={g.activeCount} sub={`${g.competitive} competitivo(s) · ${g.inactiveCount} inativo(s)`} />
+        <Kpi label="Atletas ativos" value={g.activeCount} sub={`${g.competitive} CFA · ${g.inactiveCount} inativo(s)`} />
         <Kpi label="Entradas / saídas" value={`${g.newcomers} / ${g.leavers}`} sub="matrículas e inativações no período" />
         <Kpi label="Nota média" value={g.ratings.overall == null ? '—' : n1(g.ratings.overall)} sub={g.ratings.count ? `de 5 · ${g.ratings.count} nota(s) de treinos e jogos` : 'sem notas no período'} />
         <Kpi label="Atestados vencidos" value={g.medicalExpired} sub="atletas ativos" tone={g.medicalExpired ? 'warn' : 'good'} />

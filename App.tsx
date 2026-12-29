@@ -88,7 +88,7 @@ const STUDENT_BASE_COLUMNS = 'id,name,birth_date,rg,cpf,phone,medical_expiry,add
 let competitiveColumnAvailable = true;
 const studentCoreColumns = () => competitiveColumnAvailable ? `${STUDENT_BASE_COLUMNS},competitive` : STUDENT_BASE_COLUMNS;
 const isMissingCompetitiveColumn = (err: any) => /competitive/i.test(err?.message || String(err || ''));
-const COMPETITIVE_SQL_HINT = 'Para salvar a marcação de "Aluno competitivo", execute o script add_competitive.sql no SQL Editor do Supabase.';
+const COMPETITIVE_SQL_HINT = 'Para salvar a marcação de "Atleta CFA", execute o script add_competitive.sql no SQL Editor do Supabase.';
 
 // Carrega todos os alunos (sem foto). Se o banco ainda não tem a coluna 'competitive',
 // carrega de novo sem ela.
@@ -683,7 +683,7 @@ const AppContent: React.FC = () => {
             competitiveColumnAvailable = false;
             const { competitive, ...withoutCompetitive } = payload;
             ({ data: inserted, error } = await supabase.from('students').insert([withoutCompetitive]).select().single());
-            if (!error && competitive) alert(`Aluno salvo, mas sem a marcação de competitivo. ${COMPETITIVE_SQL_HINT}`);
+            if (!error && competitive) alert(`Aluno salvo, mas sem a marcação de CFA. ${COMPETITIVE_SQL_HINT}`);
         }
         if (error) throw error;
 
@@ -761,7 +761,7 @@ const AppContent: React.FC = () => {
             const wantedCompetitive = payload.competitive;
             delete payload.competitive;
             ({ error } = await supabase.from('students').update(payload).eq('id', student.id));
-            if (!error && wantedCompetitive) alert(`Aluno salvo, mas sem a marcação de competitivo. ${COMPETITIVE_SQL_HINT}`);
+            if (!error && wantedCompetitive) alert(`Aluno salvo, mas sem a marcação de CFA. ${COMPETITIVE_SQL_HINT}`);
         }
         if (error) throw error;
 
@@ -1551,7 +1551,8 @@ const AppContent: React.FC = () => {
           )}
           <Routes>
             <Route path="/dashboard" element={<DashboardPage students={students} transactions={transactions} activities={activities} role={currentUser!.role} onNavigate={handleNavigate} />} />
-            <Route path="/students" element={<StudentsPage students={students} groups={groups} plans={plans} transactions={transactions} activities={activities} occurrences={occurrences} onAddStudent={handleAddStudent} onUpdateStudent={handleUpdateStudent} onUpdateTransaction={handleUpdateTransaction} onAddTransaction={handleAddTransaction} onAddOccurrence={handleAddOccurrence} onAddActivity={handleAddActivity} onUpdateActivity={handleUpdateActivity} onGenerateTuitions={handleGenerateGlobalTuitions} initialFilter={location.state?.filter} initialOpen={location.state?.openStudent} currentUser={currentUser} onBatchAddStudents={() => {}} />} />
+            <Route path="/students" element={<StudentsPage key="escolinha" mode="ESCOLINHA" students={students} groups={groups} plans={plans} transactions={transactions} activities={activities} occurrences={occurrences} onAddStudent={handleAddStudent} onUpdateStudent={handleUpdateStudent} onUpdateTransaction={handleUpdateTransaction} onAddTransaction={handleAddTransaction} onAddOccurrence={handleAddOccurrence} onAddActivity={handleAddActivity} onUpdateActivity={handleUpdateActivity} onGenerateTuitions={handleGenerateGlobalTuitions} initialFilter={location.state?.filter} initialOpen={location.state?.openStudent} currentUser={currentUser} onBatchAddStudents={() => {}} />} />
+            <Route path="/cfa" element={<StudentsPage key="cfa" mode="CFA" students={students} groups={groups} plans={plans} transactions={transactions} activities={activities} occurrences={occurrences} onAddStudent={handleAddStudent} onUpdateStudent={handleUpdateStudent} onUpdateTransaction={handleUpdateTransaction} onAddTransaction={handleAddTransaction} onAddOccurrence={handleAddOccurrence} onAddActivity={handleAddActivity} onUpdateActivity={handleUpdateActivity} onGenerateTuitions={handleGenerateGlobalTuitions} initialFilter={location.state?.filter} initialOpen={location.state?.openStudent} currentUser={currentUser} onBatchAddStudents={() => {}} />} />
             <Route path="/finance" element={<FinancePage students={students} groups={groups} transactions={transactions} plans={plans} onAddTransaction={handleAddTransaction} onUpdateTransaction={handleUpdateTransaction} />} />
             <Route path="/schedule" element={<SchedulePage activities={activities} students={students} groups={groups} onAddActivity={handleAddActivity} onUpdateActivity={handleUpdateActivity} onUpdateAttendance={handleUpdateAttendance} onUpdateFeePayment={handleUpdateFeePayment} onDeleteActivity={handleDeleteActivity} currentUser={currentUser} onAddTransaction={handleAddTransaction} onUpdateTransaction={handleUpdateTransaction} transactions={transactions} onRefresh={() => fetchData(true)} />} />
             <Route path="/groups" element={<GroupsPage groups={groups} students={students} transactions={transactions} onAddGroup={handleAddGroup} onUpdateGroup={handleUpdateGroup} onDeleteGroup={handleDeleteGroup} onBatchAssignStudents={handleBatchAssignStudents} />} />

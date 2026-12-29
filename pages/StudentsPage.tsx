@@ -34,9 +34,11 @@ interface StudentsPageProps {
   initialFilter?: string;
   initialOpen?: { studentId: string; tab?: 'DETAILS' | 'FINANCE' | 'ATTENDANCE' | 'OCCURRENCES' | 'PERFORMANCE' };
   currentUser?: User | null;
+  // Menu: Escolinha (alunos sem a marcação CFA) ou CFA (só os marcados). Responsável vê todos os filhos.
+  mode?: 'ESCOLINHA' | 'CFA';
 }
 
-export const StudentsPage: React.FC<StudentsPageProps> = ({ students, groups, plans, transactions, activities, occurrences, onAddStudent, onBatchAddStudents, onUpdateStudent, onUpdateTransaction, onAddTransaction, onAddOccurrence, onAddActivity, onUpdateActivity, onGenerateTuitions, initialFilter, initialOpen, currentUser }) => {
+export const StudentsPage: React.FC<StudentsPageProps> = ({ students, groups, plans, transactions, activities, occurrences, onAddStudent, onBatchAddStudents, onUpdateStudent, onUpdateTransaction, onAddTransaction, onAddOccurrence, onAddActivity, onUpdateActivity, onGenerateTuitions, initialFilter, initialOpen, currentUser, mode }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [ageFilter, setAgeFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -527,7 +529,7 @@ Equipe Garotos do Martinica 🏆`;
                   return g ? `${g.name} (${g.type === 'GAME' ? 'Jogo' : 'Treino'})` : null;
               }).filter(Boolean).join(', '),
               'Status': s.active ? 'Ativo' : 'Inativo',
-              'Competitivo': s.competitive ? 'Sim' : 'Não',
+              'CFA': s.competitive ? 'Sim' : 'Não',
               'Mensalidades Atrasadas': getStudentOverdueCount(s.id),
               'Doc: RG': checkDoc(s.documents.rg),
               'Doc: CPF': checkDoc(s.documents.cpf),
@@ -744,6 +746,8 @@ Equipe Garotos do Martinica 🏆`;
       let mdoc = docsFilter === 'ALL' || (docsFilter === 'MISSING_DOCS' ? hasMissingDocs(s) : !hasMissingDocs(s));
       let mplan = planFilter === 'ALL' || s.planId === planFilter;
       let mcomp = competitiveFilter === 'ALL' || (competitiveFilter === 'YES' ? !!s.competitive : !s.competitive);
+      // Menu Escolinha mostra quem não é CFA; menu CFA mostra só os CFA.
+      if (!isGuardian && mode) mcomp = mcomp && (mode === 'CFA' ? !!s.competitive : !s.competitive);
 
       return ms && mage && mpos && mc && mstat && mmed && mfin && mfinOk && mdoc && mplan && mcomp;
     }).sort((a, b) => a.name.localeCompare(b.name));
@@ -793,7 +797,7 @@ Equipe Garotos do Martinica 🏆`;
     }
   };
 
-  const handleOpenNew = () => { setEditingId(null); setStudentForm({ ...initialFormState, groupIds: [], positions: [], enrollmentDate: todayStr }); setCapturedImage(null); setActiveTab('DETAILS'); setSelectedFinanceIds(new Set()); setIsModalOpen(true); };
+  const handleOpenNew = () => { setEditingId(null); setStudentForm({ ...initialFormState, groupIds: [], positions: [], enrollmentDate: todayStr, competitive: mode === 'CFA' }); setCapturedImage(null); setActiveTab('DETAILS'); setSelectedFinanceIds(new Set()); setIsModalOpen(true); };
 
   const handleOpenEdit = (student: Student) => {
       setEditingId(student.id);
@@ -1139,7 +1143,7 @@ Equipe Garotos do Martinica 🏆`;
   return (
     <div className="space-y-6">
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-        <h2 className="text-xl md:text-2xl font-bold text-gray-800">{isGuardian ? 'Meus Filhos' : 'Alunos e Responsáveis'}</h2>
+        <h2 className="text-xl md:text-2xl font-bold text-gray-800">{isGuardian ? 'Meus Filhos' : mode === 'CFA' ? 'CFA — Atletas' : 'Escolinha — Alunos e Responsáveis'}</h2>
         {!isGuardian && (
             <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 w-full md:w-auto">
                 <button onClick={() => handleManualTuitionGen()} disabled={isGenerating} className="justify-center flex items-center gap-2 bg-gray-700 text-white px-3 py-2 rounded-lg hover:bg-gray-800 transition-colors shadow-sm text-xs sm:text-sm disabled:opacity-50">
@@ -1224,14 +1228,16 @@ Equipe Garotos do Martinica 🏆`;
                 </div>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-4">
+                {!mode && (
                 <div className="lg:col-span-2 relative">
                     <Trophy className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-4 h-4" />
                     <select className="w-full pl-9 pr-4 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 transition-shadow bg-white text-gray-600 text-sm" value={competitiveFilter} onChange={(e) => setCompetitiveFilter(e.target.value)}>
-                        <option value="ALL">Competitivo: Todos</option>
-                        <option value="YES">Competitivos</option>
-                        <option value="NO">Não competitivos</option>
+                        <option value="ALL">CFA: Todos</option>
+                        <option value="YES">CFA</option>
+                        <option value="NO">Escolinha</option>
                     </select>
                 </div>
+                )}
                 <div className="lg:col-span-3 relative">
                     <Wallet className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-5 h-5" />
                     <select className="w-full pl-9 pr-4 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 transition-shadow bg-white text-gray-600 text-sm" value={financeFilter} onChange={(e) => setFinanceFilter(e.target.value)}>
@@ -1294,7 +1300,7 @@ Equipe Garotos do Martinica 🏆`;
                                   {student.active ? 'Ativo' : 'Inat.'}
                               </span>
                               {student.competitive && (
-                                  <span className="px-2 py-1 rounded-full text-[10px] font-black uppercase border bg-amber-100 text-amber-700 border-amber-200 flex items-center gap-1"><Trophy className="w-3 h-3" /> Competitivo</span>
+                                  <span className="px-2 py-1 rounded-full text-[10px] font-black uppercase border bg-amber-100 text-amber-700 border-amber-200 flex items-center gap-1"><Trophy className="w-3 h-3" /> CFA</span>
                               )}
                           </div>
                       </div>
@@ -1464,7 +1470,7 @@ Equipe Garotos do Martinica 🏆`;
                       <div className="flex flex-col gap-1">
                           <span className={`w-fit px-3 py-1 rounded-full text-xs font-medium border ${student.active ? 'bg-green-50 text-green-700 border-green-200' : 'bg-red-50 text-red-700 border-red-200'}`}>{student.active ? 'Ativo' : 'Inativo'}</span>
                           {student.competitive && (
-                            <span className="w-fit px-3 py-1 rounded-full text-xs font-medium border bg-amber-50 text-amber-700 border-amber-200 flex items-center gap-1"><Trophy className="w-3 h-3" /> Competitivo</span>
+                            <span className="w-fit px-3 py-1 rounded-full text-xs font-medium border bg-amber-50 text-amber-700 border-amber-200 flex items-center gap-1"><Trophy className="w-3 h-3" /> CFA</span>
                           )}
                           {isMedicalExpired(student.medicalCertificateExpiry) && !isGuardian && (
                             <button 
@@ -1595,7 +1601,7 @@ Equipe Garotos do Martinica 🏆`;
                                         disabled={isGuardian}
                                     />
                                     <Trophy className={`w-4 h-4 ${studentForm.competitive ? 'text-amber-600' : 'text-gray-400'}`} />
-                                    <span className="text-sm font-medium text-gray-700">Aluno competitivo</span>
+                                    <span className="text-sm font-medium text-gray-700">Atleta CFA <span className="text-xs text-gray-400 font-normal">(vai para o menu CFA)</span></span>
                                 </label>
                                 <div>
                                     <label className="block text-xs font-medium text-gray-500 mb-1">Data da Matrícula</label>
