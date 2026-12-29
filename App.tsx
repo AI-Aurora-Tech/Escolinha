@@ -868,7 +868,34 @@ const AppContent: React.FC = () => {
       await fetchData(true);
   };
   const handleDeletePlan = async (id: string) => {
-      await supabase.from('plans').delete().eq('id', id);
+      const plan = plans.find(p => p.id === id);
+      const linked = students.filter(s => s.planId === id);
+      const activeLinked = linked.filter(s => s.active);
+      // Plano em uso por aluno ativo não é excluído (ele ficaria sem mensalidade).
+      if (activeLinked.length > 0) {
+          const names = activeLinked.slice(0, 5).map(s => `• ${s.name}`).join('\n');
+          alert(`Não é possível excluir o plano "${plan?.name || ''}": ${activeLinked.length} aluno(s) ativo(s) usam este plano.\n\n${names}${activeLinked.length > 5 ? '\n...' : ''}\n\nTroque o plano desses alunos e tente novamente.`);
+          return;
+      }
+      // Alunos inativos com este plano ficam sem plano.
+      const inactiveLinked = linked.filter(s => !s.active);
+      if (inactiveLinked.length > 0) {
+          if (!confirm(`${inactiveLinked.length} aluno(s) inativo(s) estão com este plano e ficarão sem plano. Continuar?`)) return;
+          const { error: unlinkErr } = await supabase.from('students').update({ plan_id: null }).eq('plan_id', id).eq('active', false);
+          if (unlinkErr) { alert(`Não foi possível desvincular os alunos inativos: ${unlinkErr.message}`); return; }
+      }
+      // Mensalidades antigas ficam sem o vínculo ao plano (valores e histórico não mudam).
+      await supabase.from('transactions').update({ plan_id: null }).eq('plan_id', id);
+
+      const { data: deleted, error } = await supabase.from('plans').delete().eq('id', id).select('id');
+      if (error) {
+          alert(/foreign key|violates|23503/i.test(`${error.message} ${error.code || ''}`)
+              ? `O banco não deixou excluir o plano porque ainda há registros ligados a ele. Execute uma vez o arquivo fix_plans_delete.sql no SQL Editor do Supabase e tente de novo.\n\nDetalhe: ${error.message}`
+              : `Erro ao excluir o plano: ${error.message}`);
+      } else if (!deleted || deleted.length === 0) {
+          // Sem erro e sem linha apagada: o banco bloqueou a exclusão (permissão).
+          alert('O banco não permitiu excluir o plano (permissão). Execute uma vez o arquivo fix_plans_delete.sql no SQL Editor do Supabase e tente de novo.');
+      }
       await fetchData(true);
   };
 
