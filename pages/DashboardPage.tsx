@@ -18,6 +18,9 @@ export const DashboardPage: React.FC<DashboardProps> = ({ students, transactions
   const [birthdayMonth, setBirthdayMonth] = useState(new Date().getMonth());
   
   const activeStudents = students.filter(s => s.active).length;
+  // Ativos separados: Escolinha (sem a marcação CFA) e CFA.
+  const activeCfa = students.filter(s => s.active && s.competitive).length;
+  const activeSchool = activeStudents - activeCfa;
 
   const pendingPayments = useMemo(() => {
     return transactions
@@ -197,15 +200,46 @@ export const DashboardPage: React.FC<DashboardProps> = ({ students, transactions
       <h2 className="text-xl md:text-2xl font-bold text-gray-800">Visão Geral</h2>
       
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 md:gap-6">
+        {role === UserRole.RESPONSAVEL ? (
         <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-100 flex items-center justify-between">
           <div>
-            <p className="text-sm text-gray-500 font-medium">{role === UserRole.RESPONSAVEL ? 'Seus Filhos' : 'Alunos Ativos'}</p>
+            <p className="text-sm text-gray-500 font-medium">Seus Filhos</p>
             <h3 className="text-2xl font-bold text-gray-900 mt-1">{activeStudents}</h3>
           </div>
           <div className="bg-blue-50 p-3 rounded-lg">
             <Users className="w-6 h-6 text-blue-600" />
           </div>
         </div>
+        ) : (
+        <>
+        <div
+          className="bg-white p-6 rounded-xl shadow-sm border border-gray-100 flex items-center justify-between cursor-pointer hover:border-blue-300 transition-colors"
+          onClick={() => onNavigate && onNavigate('students')}
+        >
+          <div>
+            <p className="text-sm text-gray-500 font-medium">Escolinha</p>
+            <h3 className="text-2xl font-bold text-gray-900 mt-1">{activeSchool}</h3>
+            <p className="text-xs text-gray-400">alunos ativos</p>
+          </div>
+          <div className="bg-blue-50 p-3 rounded-lg">
+            <Users className="w-6 h-6 text-blue-600" />
+          </div>
+        </div>
+        <div
+          className="bg-white p-6 rounded-xl shadow-sm border border-gray-100 flex items-center justify-between cursor-pointer hover:border-amber-300 transition-colors"
+          onClick={() => onNavigate && onNavigate('cfa')}
+        >
+          <div>
+            <p className="text-sm text-gray-500 font-medium">CFA</p>
+            <h3 className="text-2xl font-bold text-gray-900 mt-1">{activeCfa}</h3>
+            <p className="text-xs text-gray-400">atletas ativos</p>
+          </div>
+          <div className="bg-amber-50 p-3 rounded-lg">
+            <Trophy className="w-6 h-6 text-amber-600" />
+          </div>
+        </div>
+        </>
+        )}
 
         <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-100 flex items-center justify-between">
           <div className="flex-1 min-w-0">
