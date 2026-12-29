@@ -24,7 +24,7 @@ interface SchedulePageProps {
   onUpdateActivity: (activity: Activity) => void | Promise<boolean | void>;
   onUpdateAttendance: (activityId: string, studentId: string) => void;
   onUpdateFeePayment?: (activityId: string, studentId: string) => void; 
-  onDeleteActivity?: (activityId: string) => void;
+  onDeleteActivity?: (activityId: string) => void | Promise<void>;
   onAddTransaction: (transaction: Omit<Transaction, 'id'>) => void;
   onUpdateTransaction: (transaction: Partial<Transaction>) => void;
   currentUser?: User | null;
@@ -53,6 +53,8 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
   const [editingId, setEditingId] = useState<string | null>(null);
   // Treino semanal: até quando repetir (vazio = padrão de 12 semanas a partir da data do treino).
   const [recurrenceUntil, setRecurrenceUntil] = useState('');
+  // Atividade que se repete: pergunta se a edição/exclusão vale só para ela ou também para as próximas.
+  const [seriesPrompt, setSeriesPrompt] = useState<{ kind: 'edit' | 'delete'; title: string; count: number; run: (applyAll: boolean) => void } | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   const handleManualRefresh = async () => {
@@ -246,7 +248,26 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
     setShowFinishModal(true);
   };
 
-  const handleDelete = (id: string) => { if (confirm('Excluir atividade?')) { onDeleteActivity?.(id); if (selectedActivityId === id) setSelectedActivityId(null); } };
+  const dayDiff = (a: string, b: string) => Math.round((new Date(`${b}T12:00:00`).getTime() - new Date(`${a}T12:00:00`).getTime()) / 86400000);
+  // Próximas da mesma série: mesmo tipo, título, horário e turma, em semanas seguintes.
+  const seriesSiblings = (a: Activity) => activities.filter(x =>
+      x.id !== a.id && x.type === a.type && x.title === a.title && x.startTime === a.startTime &&
+      (x.groupId || '') === (a.groupId || '') && x.date > a.date && dayDiff(a.date, x.date) % 7 === 0
+  ).sort((x, y) => x.date.localeCompare(y.date));
+
+  const handleDelete = (id: string) => {
+      const act = activities.find(a => a.id === id);
+      const siblings = act ? seriesSiblings(act) : [];
+      const removeIds = async (ids: string[]) => {
+          for (const x of ids) await onDeleteActivity?.(x);
+          if (selectedActivityId && ids.includes(selectedActivityId)) setSelectedActivityId(null);
+      };
+      if (act && siblings.length > 0) {
+          setSeriesPrompt({ kind: 'delete', title: act.title, count: siblings.length, run: applyAll => removeIds(applyAll ? [id, ...siblings.map(x => x.id)] : [id]) });
+          return;
+      }
+      if (confirm('Excluir atividade?')) removeIds([id]);
+  };
 
   // Resultado por W.O.: placar fixo (3 x 0 a favor / 0 x 3 contra) e sem artilheiros.
   const setWalkover = (wo: 'WIN' | 'LOSS' | undefined) => {
@@ -293,9 +314,9 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
 
   // Treino semanal: cria uma cópia por semana (mesmo dia da semana e horário) até a data escolhida,
   // pulando as semanas que já têm esse treino. Cada cópia tem presença e notas próprias.
-  const createWeeklyCopies = async (base: Partial<Activity>, until: string) => {
+  const createWeeklyCopies = async (base: Partial<Activity>, until: string, skipDates: Set<string> = new Set()) => {
       if (!base.date || !until) return 0;
-      const exists = (date: string) => activities.some(a => a.date === date && a.title === base.title && a.startTime === base.startTime);
+      const exists = (date: string) => skipDates.has(date) || activities.some(a => a.date === date && a.title === base.title && a.startTime === base.startTime);
       let created = 0;
       for (let d = addDaysIso(base.date, 7); d <= until; d = addDaysIso(d, 7)) {
           if (exists(d)) continue;
@@ -327,16 +348,46 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
       };
       
       if(activityData.title && (activityData.groupId || activityData.participants?.length)) {
-          const weekly = activityData.type === 'TRAINING' && activityData.recurrence === 'weekly';
-          const until = weekly ? (recurrenceUntil || defaultRecurrenceUntil(activityData.date)) : '';
-          setShowAddModal(false);
-          if (editingId) await onUpdateActivity({ ...activityData, id: editingId } as Activity);
-          else await onAddActivity(activityData as Omit<Activity, 'id'>);
-          if (weekly && until) {
-              const created = await createWeeklyCopies(activityData, until);
-              if (created > 0) alert(`Treino semanal: ${created} treino(s) criado(s) nas próximas semanas, até ${formatDate(until)}.`);
+          const original = editingId ? activities.find(a => a.id === editingId) : undefined;
+          const siblings = original ? seriesSiblings(original) : [];
+          if (original && siblings.length > 0) {
+              setSeriesPrompt({ kind: 'edit', title: original.title, count: siblings.length, run: applyAll => finishSave(activityData, original, applyAll ? siblings : []) });
+              return;
           }
+          finishSave(activityData, original, []);
       } else alert("Dados incompletos.");
+  };
+
+  // Salva a atividade e, se pedido, aplica as mesmas mudanças às próximas da série
+  // (título, horário, local, turma, taxa, plano e observação). A data das próximas acompanha
+  // a mudança de dia; presença, notas e resultados de cada uma não mudam.
+  const finishSave = async (activityData: Partial<Activity>, original: Activity | undefined, siblings: Activity[]) => {
+      const weekly = activityData.type === 'TRAINING' && activityData.recurrence === 'weekly';
+      const until = weekly ? (recurrenceUntil || defaultRecurrenceUntil(activityData.date)) : '';
+      setShowAddModal(false);
+      const usedDates = new Set<string>();
+      if (editingId) {
+          await onUpdateActivity({ ...activityData, id: editingId } as Activity);
+          const shift = original && activityData.date ? dayDiff(original.date, activityData.date) : 0;
+          for (const sib of siblings) {
+              const date = shift ? addDaysIso(sib.date, shift) : sib.date;
+              usedDates.add(date);
+              await onUpdateActivity({
+                  ...sib, date,
+                  title: activityData.title!, startTime: activityData.startTime!, endTime: activityData.endTime!,
+                  location: activityData.location, groupId: activityData.groupId, participants: activityData.participants,
+                  fee: activityData.fee, description: activityData.description, trainingPlan: activityData.trainingPlan,
+                  presentationLocation: activityData.presentationLocation, presentationTime: activityData.presentationTime,
+                  directToGameTime: activityData.directToGameTime, askTransport: activityData.askTransport, opponent: activityData.opponent,
+              } as Activity);
+          }
+      } else await onAddActivity(activityData as Omit<Activity, 'id'>);
+      let created = 0;
+      if (weekly && until) created = await createWeeklyCopies(activityData, until, usedDates);
+      const parts = [];
+      if (siblings.length) parts.push(`${siblings.length} próxima(s) atividade(s) atualizada(s)`);
+      if (created) parts.push(`${created} treino(s) criado(s) nas próximas semanas, até ${formatDate(until)}`);
+      if (parts.length) alert(parts.join(' e ') + '.');
   };
 
   const handleFinishMatchSubmit = async (e: React.FormEvent) => {
@@ -1291,6 +1342,27 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
             <div className="mb-6"><div className="flex justify-between text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider"><span>Progresso da Fila:</span><span>{notifyCurrentIndex} de {notifyQueue.length}</span></div><div className="w-full bg-gray-100 rounded-full h-2.5 mb-4 overflow-hidden"><div className="bg-blue-600 h-2.5 rounded-full transition-all duration-500 shadow-sm" style={{ width: `${(notifyCurrentIndex / notifyQueue.length) * 100}%` }}></div></div>{notifyIsRunning ? (<div className="bg-blue-50 text-blue-800 p-3 rounded-xl text-sm text-center font-bold animate-pulse">Enviando em {notifyCountdown}s...</div>) : (<div className="bg-green-50 text-green-800 p-3 rounded-xl text-sm text-center font-bold">Processo Concluído!</div>)}</div>
             <div className="bg-gray-900 text-green-400 p-4 rounded-xl h-48 overflow-y-auto text-xs font-mono shadow-inner mb-4">{notifyLogs.map((log, i) => (<div key={i} className="mb-1 border-b border-gray-800 pb-1 last:border-0">{log}</div>))}</div>
             <div className="flex justify-end gap-2">{notifyIsRunning ? (<button onClick={() => setNotifyIsRunning(false)} className="flex-1 px-4 py-2 bg-red-100 text-red-700 rounded-xl text-sm font-bold hover:bg-red-200 transition-colors"><Pause className="w-4 h-4 inline mr-1" /> PAUSAR</button>) : (<button onClick={() => setNotifyIsRunning(true)} className="flex-1 px-4 py-2 bg-green-100 text-green-700 rounded-xl text-sm font-bold hover:bg-green-200 transition-colors" disabled={notifyCurrentIndex >= notifyQueue.length}><Play className="w-4 h-4 inline mr-1" /> CONTINUAR</button>)}<button onClick={() => setNotifyModalOpen(false)} className="flex-1 px-4 py-2 bg-gray-100 text-gray-600 rounded-xl text-sm font-bold hover:bg-gray-200 transition-colors">FECHAR</button></div>
+          </div>
+        </div>
+      )}
+
+      {seriesPrompt && (
+        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" onClick={() => setSeriesPrompt(null)}>
+          <div role="dialog" aria-modal="true" aria-label="Atividade recorrente" className="bg-white rounded-2xl shadow-xl w-full max-w-sm p-6" onClick={e => e.stopPropagation()}>
+            <h3 className="text-lg font-black text-gray-800 flex items-center gap-2"><Repeat className="w-5 h-5 text-primary-600" /> Atividade recorrente</h3>
+            <p className="mt-2 text-sm text-gray-600">
+              <strong>{seriesPrompt.title}</strong> se repete nas próximas semanas ({seriesPrompt.count}).{' '}
+              {seriesPrompt.kind === 'delete' ? 'O que deseja excluir?' : 'Aplicar a alteração também nas próximas?'}
+            </p>
+            <div className="mt-5 flex flex-col gap-2">
+              <button onClick={() => { const p = seriesPrompt; setSeriesPrompt(null); p.run(true); }} className={`w-full py-3 rounded-xl text-sm font-black text-white ${seriesPrompt.kind === 'delete' ? 'bg-red-600 hover:bg-red-700' : 'bg-primary-600 hover:bg-primary-700'}`}>
+                {seriesPrompt.kind === 'delete' ? `Excluir esta e as próximas (${seriesPrompt.count + 1})` : `Aplicar nesta e nas próximas (${seriesPrompt.count + 1})`}
+              </button>
+              <button onClick={() => { const p = seriesPrompt; setSeriesPrompt(null); p.run(false); }} className="w-full py-3 rounded-xl text-sm font-bold bg-gray-100 text-gray-700 hover:bg-gray-200">
+                {seriesPrompt.kind === 'delete' ? 'Excluir só esta' : 'Só nesta'}
+              </button>
+              <button onClick={() => setSeriesPrompt(null)} className="w-full py-2 text-xs font-bold text-gray-400 hover:text-gray-600">Cancelar</button>
+            </div>
           </div>
         </div>
       )}
