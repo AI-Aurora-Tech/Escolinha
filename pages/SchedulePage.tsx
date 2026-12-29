@@ -51,7 +51,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
   const [planEdit, setPlanEdit] = useState<{ id: string; data: TrainingPlanData } | null>(null); // edição rápida do plano do treino
   const [showLineupModal, setShowLineupModal] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  // Treino semanal: até quando repetir (vazio = padrão de 12 semanas a partir da data do treino).
+  // Treino semanal: até quando repetir (vazio = padrão: último dia do ano da data do treino).
   const [recurrenceUntil, setRecurrenceUntil] = useState('');
   // Atividade que se repete: pergunta se a edição/exclusão vale só para ela ou também para as próximas.
   const [seriesPrompt, setSeriesPrompt] = useState<{ kind: 'edit' | 'delete'; title: string; count: number; run: (applyAll: boolean) => void } | null>(null);
@@ -310,7 +310,8 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
       const d = new Date(`${iso}T12:00:00`); d.setDate(d.getDate() + n);
       return d.toLocaleDateString('en-CA');
   };
-  const defaultRecurrenceUntil = (date?: string) => (date ? addDaysIso(date, 7 * 12) : '');
+  // Padrão: 31/12 do ano da data do treino (pode ser alterado no campo "Repetir toda semana até").
+  const defaultRecurrenceUntil = (date?: string) => (date ? `${date.slice(0, 4)}-12-31` : '');
 
   // Treino semanal: cria uma cópia por semana (mesmo dia da semana e horário) até a data escolhida,
   // pulando as semanas que já têm esse treino. Cada cópia tem presença e notas próprias.
