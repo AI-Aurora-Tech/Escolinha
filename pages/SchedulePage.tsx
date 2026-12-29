@@ -20,7 +20,7 @@ interface SchedulePageProps {
   students: Student[];
   groups: Group[];
   transactions: Transaction[];
-  onAddActivity: (activity: Omit<Activity, 'id'>) => void;
+  onAddActivity: (activity: Omit<Activity, 'id'>) => void | Promise<void>;
   onUpdateActivity: (activity: Activity) => void | Promise<boolean | void>;
   onUpdateAttendance: (activityId: string, studentId: string) => void;
   onUpdateFeePayment?: (activityId: string, studentId: string) => void; 
@@ -51,6 +51,8 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
   const [planEdit, setPlanEdit] = useState<{ id: string; data: TrainingPlanData } | null>(null); // edição rápida do plano do treino
   const [showLineupModal, setShowLineupModal] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  // Treino semanal: até quando repetir (vazio = padrão de 12 semanas a partir da data do treino).
+  const [recurrenceUntil, setRecurrenceUntil] = useState('');
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   const handleManualRefresh = async () => {
@@ -221,7 +223,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
   const handleOpenAdd = () => {
       setEditingId(null);
       setNewActivity({ title: '', type: 'TRAINING', fee: 0, location: '', date: selectedDate, startTime: '14:00', endTime: '15:30', groupId: '', participants: [], recurrence: 'none', attendance: [], feePayments: [], presentationTime: '', presentationLocation: '', directToGameTime: '', opponent: '', homeScore: undefined, awayScore: undefined, scorers: [] });
-      setTargetType('GROUP'); setSelectedStudentIds(new Set()); setStudentSearch(''); setHasFee(false); setShowAddModal(true);
+      setTargetType('GROUP'); setSelectedStudentIds(new Set()); setStudentSearch(''); setHasFee(false); setRecurrenceUntil(''); setShowAddModal(true);
   }
 
   const handleOpenEdit = (e: React.MouseEvent, activity: Activity) => {
@@ -229,7 +231,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
       setNewActivity({ ...activity, type: activity.type || 'TRAINING', scorers: activity.scorers || [] });
       if (activity.participants?.length) { setTargetType('INDIVIDUAL'); setSelectedStudentIds(new Set(activity.participants)); } 
       else { setTargetType('GROUP'); setSelectedStudentIds(new Set()); }
-      setHasFee(!!activity.fee && activity.fee > 0); setShowAddModal(true);
+      setHasFee(!!activity.fee && activity.fee > 0); setRecurrenceUntil(''); setShowAddModal(true);
   };
 
   const handleOpenFinishMatch = (e: React.MouseEvent, activity: Activity) => {
@@ -282,7 +284,29 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
     setNewActivity({ ...newActivity, scorers: newScorers });
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  // Datas ISO: soma dias sem problemas de fuso.
+  const addDaysIso = (iso: string, n: number) => {
+      const d = new Date(`${iso}T12:00:00`); d.setDate(d.getDate() + n);
+      return d.toLocaleDateString('en-CA');
+  };
+  const defaultRecurrenceUntil = (date?: string) => (date ? addDaysIso(date, 7 * 12) : '');
+
+  // Treino semanal: cria uma cópia por semana (mesmo dia da semana e horário) até a data escolhida,
+  // pulando as semanas que já têm esse treino. Cada cópia tem presença e notas próprias.
+  const createWeeklyCopies = async (base: Partial<Activity>, until: string) => {
+      if (!base.date || !until) return 0;
+      const exists = (date: string) => activities.some(a => a.date === date && a.title === base.title && a.startTime === base.startTime);
+      let created = 0;
+      for (let d = addDaysIso(base.date, 7); d <= until; d = addDaysIso(d, 7)) {
+          if (exists(d)) continue;
+          const { id, rsvps, attendance, feePayments, trainingRatings, trainingItemRatings, finishedAt, evaluations, lineup, sentAt, feeExempt, ...rest } = base as Activity;
+          await onAddActivity({ ...rest, date: d, recurrence: 'none', attendance: [], feePayments: [] } as Omit<Activity, 'id'>);
+          created++;
+      }
+      return created;
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
       e.preventDefault();
       if (newActivity.type !== 'GAME' && (!newActivity.endTime || newActivity.endTime <= (newActivity.startTime || ''))) {
           alert('O horário de término do treino precisa ser depois do início.');
@@ -303,9 +327,15 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
       };
       
       if(activityData.title && (activityData.groupId || activityData.participants?.length)) {
-          if (editingId) onUpdateActivity({ ...activityData, id: editingId } as Activity);
-          else onAddActivity(activityData as Omit<Activity, 'id'>);
+          const weekly = activityData.type === 'TRAINING' && activityData.recurrence === 'weekly';
+          const until = weekly ? (recurrenceUntil || defaultRecurrenceUntil(activityData.date)) : '';
           setShowAddModal(false);
+          if (editingId) await onUpdateActivity({ ...activityData, id: editingId } as Activity);
+          else await onAddActivity(activityData as Omit<Activity, 'id'>);
+          if (weekly && until) {
+              const created = await createWeeklyCopies(activityData, until);
+              if (created > 0) alert(`Treino semanal: ${created} treino(s) criado(s) nas próximas semanas, até ${formatDate(until)}.`);
+          }
       } else alert("Dados incompletos.");
   };
 
@@ -1205,7 +1235,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ activities, students
                         <div><label className="block text-sm font-bold text-gray-700 mb-1">Término</label><input className="w-full border border-gray-200 rounded-lg p-2.5 outline-none focus:ring-2 focus:ring-primary-500" type="time" required min={newActivity.startTime} value={newActivity.endTime || ''} onChange={e => setNewActivity({...newActivity, endTime: e.target.value})} /></div>
                       )}
                     </div>
-                    {newActivity.type === 'TRAINING' && (<div className="animate-in fade-in slide-in-from-top-1 duration-200"><label className="block text-sm font-bold text-gray-700 mb-1 flex items-center gap-2"><Repeat className="w-4 h-4 text-primary-600" />Recorrência</label><select className="w-full border border-gray-200 rounded-lg p-2.5 bg-white outline-none focus:ring-2 focus:ring-primary-500 cursor-pointer text-sm" value={newActivity.recurrence} onChange={e => setNewActivity({...newActivity, recurrence: e.target.value as any})}><option value="none">Evento Único</option><option value="weekly">Semanalmente (até o fim do ano)</option></select></div>)}
+                    {newActivity.type === 'TRAINING' && (<div className="animate-in fade-in slide-in-from-top-1 duration-200"><label className="block text-sm font-bold text-gray-700 mb-1 flex items-center gap-2"><Repeat className="w-4 h-4 text-primary-600" />Recorrência</label><select className="w-full border border-gray-200 rounded-lg p-2.5 bg-white outline-none focus:ring-2 focus:ring-primary-500 cursor-pointer text-sm" value={newActivity.recurrence} onChange={e => setNewActivity({...newActivity, recurrence: e.target.value as any})}><option value="none">Evento Único</option><option value="weekly">Semanalmente</option></select>{newActivity.recurrence === 'weekly' && (<div className="mt-2"><label className="block text-xs font-bold text-gray-600 mb-1">Repetir toda semana até</label><input type="date" className="w-full border border-gray-200 rounded-lg p-2.5 outline-none focus:ring-2 focus:ring-primary-500 text-sm" min={newActivity.date} max={newActivity.date ? addDaysIso(newActivity.date, 366) : undefined} value={recurrenceUntil || defaultRecurrenceUntil(newActivity.date)} onChange={e => setRecurrenceUntil(e.target.value)} /><p className="mt-1 text-[11px] text-gray-500">Cria um treino por semana, no mesmo dia e horário. Semanas que já têm esse treino não são duplicadas.</p></div>)}</div>)}
                     <div className="bg-gray-50 p-4 rounded-xl space-y-3"><div className="flex items-center gap-2"><input type="checkbox" id="modal-has-fee" checked={hasFee} onChange={e => setHasFee(e.target.checked)} className="rounded text-primary-600 focus:ring-primary-500 w-4 h-4 cursor-pointer" /><label htmlFor="modal-has-fee" className="text-sm font-bold text-gray-700 cursor-pointer">Possui taxa extra?</label></div>{hasFee && (<div className="animate-in fade-in slide-in-from-top-1 duration-200"><label className="block text-[10px] font-black text-primary-600 uppercase mb-1 tracking-wider">Valor da Taxa (R$)</label><input type="number" step="0.01" className="w-full border border-primary-200 rounded-lg p-2 bg-white outline-none focus:ring-2 focus:ring-primary-500 font-bold" placeholder="0,00" value={newActivity.fee} onChange={e => setNewActivity({...newActivity, fee: parseFloat(e.target.value) || 0})} /></div>)}</div>
                     <div><label className="block text-sm font-bold text-gray-700 mb-1">{newActivity.type === 'GAME' ? 'Local do Jogo' : 'Localização'}</label><input className="w-full border border-gray-200 rounded-lg p-2.5 outline-none focus:ring-2 focus:ring-primary-500 transition-shadow" placeholder="Ex: Quadra 01, Estádio Municipal..." value={newActivity.location} onChange={e => setNewActivity({...newActivity, location: e.target.value})} /></div>
                     {newActivity.type !== 'GAME' && (
