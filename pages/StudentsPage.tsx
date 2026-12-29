@@ -3,7 +3,7 @@ import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { Student, Group, Plan, Transaction, TransactionType, PaymentStatus, PaymentMethod, Activity, User, UserRole, Occurrence } from '../types';
 import { parsePlan } from '../components/TrainingPlan';
 import { monthlyEvaluationsFor, monthLabel, currentMonth } from '../services/monthlyEvaluation';
-import { Search, Plus, Phone, User as UserIcon, Edit, Camera, X, CheckSquare, Square, FileSpreadsheet, FileText, Filter, HeartPulse, ShieldCheck, MessageCircle, MapPin, Loader2, Printer, Wallet, QrCode, CheckCircle, Clock, Link as LinkIcon, History, XCircle, Download, Calculator, AlertTriangle, FileWarning, FolderCheck, Upload, RefreshCw, Copy, Send, Lock, PlusCircle, Calendar, CalendarCheck, Ban, Zap, Play, Pause, Ticket, Trophy, Medal, ChevronDown, Layers, Settings2, Banknote as CashIcon, Share2, MessageSquareWarning, Target, Star } from 'lucide-react';
+import { Search, Plus, Phone, User as UserIcon, Edit, Camera, X, CheckSquare, Square, FileSpreadsheet, FileText, Filter, HeartPulse, ShieldCheck, MessageCircle, MapPin, Loader2, Printer, Wallet, QrCode, CheckCircle, Clock, Link as LinkIcon, History, XCircle, Download, Calculator, AlertTriangle, FileWarning, FolderCheck, Upload, RefreshCw, Copy, Send, Lock, PlusCircle, Calendar, CalendarCheck, Ban, Zap, Play, Pause, Ticket, Trophy, Medal, ChevronDown, Layers, Settings2, Banknote as CashIcon, Share2, MessageSquareWarning, Target, Star, UsersRound } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -46,6 +46,7 @@ export const StudentsPage: React.FC<StudentsPageProps> = ({ students, groups, pl
   const [financeFilter, setFinanceFilter] = useState('ALL'); 
   const [docsFilter, setDocsFilter] = useState('ALL'); 
   const [planFilter, setPlanFilter] = useState('ALL');
+  const [groupFilter, setGroupFilter] = useState('ALL');
   const [competitiveFilter, setCompetitiveFilter] = useState('ALL');
 
   const studentDerivedData = useMemo(() => {
@@ -745,19 +746,20 @@ Equipe Garotos do Martinica 🏆`;
       let mfinOk = financeFilter === 'ALL' || (financeFilter === 'OK' ? getStudentOverdueCount(s.id) === 0 : true);
       let mdoc = docsFilter === 'ALL' || (docsFilter === 'MISSING_DOCS' ? hasMissingDocs(s) : !hasMissingDocs(s));
       let mplan = planFilter === 'ALL' || s.planId === planFilter;
+      let mgroup = groupFilter === 'ALL' || (groupFilter === 'NONE' ? !(s.groupIds || []).length : (s.groupIds || []).includes(groupFilter));
       let mcomp = competitiveFilter === 'ALL' || (competitiveFilter === 'YES' ? !!s.competitive : !s.competitive);
       // Menu Escolinha mostra quem não é CFA; menu CFA mostra só os CFA.
       if (!isGuardian && mode) mcomp = mcomp && (mode === 'CFA' ? !!s.competitive : !s.competitive);
 
-      return ms && mage && mpos && mc && mstat && mmed && mfin && mfinOk && mdoc && mplan && mcomp;
+      return ms && mage && mpos && mc && mstat && mmed && mfin && mfinOk && mdoc && mplan && mgroup && mcomp;
     }).sort((a, b) => a.name.localeCompare(b.name));
-  }, [students, searchTerm, ageFilter, positionFilter, selectedCategories, statusFilter, medicalFilter, financeFilter, docsFilter, planFilter, competitiveFilter]);
+  }, [students, searchTerm, ageFilter, positionFilter, selectedCategories, statusFilter, medicalFilter, financeFilter, docsFilter, planFilter, groupFilter, competitiveFilter]);
 
-  const hasActiveFilters = !!searchTerm || !!ageFilter || positionFilter !== 'ALL' || selectedCategories.length > 0 || statusFilter !== 'ALL' || medicalFilter !== 'ALL' || financeFilter !== 'ALL' || docsFilter !== 'ALL' || planFilter !== 'ALL' || competitiveFilter !== 'ALL';
+  const hasActiveFilters = !!searchTerm || !!ageFilter || positionFilter !== 'ALL' || selectedCategories.length > 0 || statusFilter !== 'ALL' || medicalFilter !== 'ALL' || financeFilter !== 'ALL' || docsFilter !== 'ALL' || planFilter !== 'ALL' || groupFilter !== 'ALL' || competitiveFilter !== 'ALL';
 
   const clearFilters = () => {
     setSearchTerm(''); setAgeFilter(''); setPositionFilter('ALL'); setSelectedCategories([]);
-    setStatusFilter('ALL'); setMedicalFilter('ALL'); setFinanceFilter('ALL'); setDocsFilter('ALL'); setPlanFilter('ALL'); setCompetitiveFilter('ALL');
+    setStatusFilter('ALL'); setMedicalFilter('ALL'); setFinanceFilter('ALL'); setDocsFilter('ALL'); setPlanFilter('ALL'); setGroupFilter('ALL'); setCompetitiveFilter('ALL');
   };
 
   const startCamera = async () => {
@@ -1239,6 +1241,14 @@ Equipe Garotos do Martinica 🏆`;
                 </div>
                 )}
                 <div className="lg:col-span-3 relative">
+                    <UsersRound className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-4 h-4" />
+                    <select className="w-full pl-9 pr-4 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 transition-shadow bg-white text-gray-600 text-sm" value={groupFilter} onChange={(e) => setGroupFilter(e.target.value)}>
+                        <option value="ALL">Grupo: Todos</option>
+                        {[...groups].sort((a, b) => a.name.localeCompare(b.name)).map(g => <option key={g.id} value={g.id}>{g.name} ({g.type === 'GAME' ? 'Jogo' : 'Treino'})</option>)}
+                        <option value="NONE">Sem grupo</option>
+                    </select>
+                </div>
+                <div className="lg:col-span-2 relative">
                     <Wallet className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-5 h-5" />
                     <select className="w-full pl-9 pr-4 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 transition-shadow bg-white text-gray-600 text-sm" value={financeFilter} onChange={(e) => setFinanceFilter(e.target.value)}>
                         <option value="ALL">Financeiro: Todos</option>
